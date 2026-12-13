@@ -1,7 +1,6 @@
 package app.autospace.car
 
 import android.content.Context
-import android.webkit.CookieManager
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -36,6 +35,14 @@ object PlayerNet {
     @Volatile
     var referer: String? = null
 
+    /**
+     * r229: cookies for the handed-off media, fetched from the Gecko
+     * probe at handoff time (the WebView cookie jar is gone with the
+     * engine). Keyed by media URL; the shell sets it before launch.
+     */
+    @Volatile
+    var cookieOverride: Map<String, String> = emptyMap()
+
     const val USER_AGENT =
         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) " +
             "Chrome/126.0.0.0 Mobile Safari/537.36"
@@ -61,8 +68,7 @@ object PlayerNet {
     }
 
     private fun liveCookie(uri: String): String? =
-        runCatching { CookieManager.getInstance().getCookie(uri) }
-            .getOrNull()?.takeIf { it.isNotBlank() }
+        cookieOverride[uri]?.takeIf { it.isNotBlank() }
 
     /**
      * The headers a media request gains beyond the user-agent (which

@@ -132,6 +132,10 @@ object FilterEngine {
         "twitch.tv",
     )
 
+    /** r229: snapshots for the Gecko probe's rules-update export. */
+    fun neverBlockHostsSnapshot(): List<String> = neverBlockHosts.toList()
+    fun pathKeywordsSnapshot(): List<String> = pathKeywords
+
     private val pathKeywords = listOf(
         "/ads/", "/adservice", "/pagead/", "/gtag/js", "google-analytics",
         "/analytics.js", "/beacon", "/pixel.gif", "prebid", "adsbygoogle",

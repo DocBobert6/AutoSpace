@@ -19,6 +19,8 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // r229: GeckoView is published to Mozilla's Maven repo, not Maven Central.
+        maven { url = uri("https://maven.mozilla.org/maven2/") }
     }
 }
 

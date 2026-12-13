@@ -675,6 +675,11 @@ object BrowserStore {
     fun userCosmeticRaw(context: Context): String =
         AppSettings.getString(context, KEY_USER_COSMETIC, "")
 
+    /** r229: whole-set write for the rule editor. */
+    fun setUserNetRaw(context: Context, raw: String) {
+        AppSettings.putString(context, KEY_USER_NET, raw)
+    }
+
     /** Appends one network rule line unless it is already stored. */
     fun addUserNetRule(context: Context, line: String) {
         if (line.isBlank()) return

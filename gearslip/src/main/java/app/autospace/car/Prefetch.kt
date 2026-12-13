@@ -50,8 +50,9 @@ object Prefetch {
         val app = context.applicationContext
         worker.execute {
             step("private startup cleanup") {
-                PrivateProfile.wipe()
-                BrowserDownloads.deletePrivateDownloads(app)
+                // r229: Gecko private sessions are memory-only, so a
+                // dead process leaves nothing to wipe but downloads.
+                GeckoBrowser.startupPrivateCleanup(app)
             }
         }
     }

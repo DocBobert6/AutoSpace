@@ -1,13 +1,15 @@
-AutoSpace 0.5.0-beta.19 is the nineteenth public beta — a prerelease, on the beta line.
+AutoSpace 0.5.0-beta.20 is the twentieth public beta — a prerelease, on the beta line.
 
 ## New features
-- Crimson Rain + Ember, a second cyberpunk theme: signal red and measured teal on near-black, with squared slab buttons, rocker switches, a red-ring play button, and red mono headers. Dark only. Pick it in Settings, under Pairs.
+- The browser engine is replaced outright: Firefox's Gecko engine (GeckoView 160, the engine Notscape Pioneer uses) takes over from the system WebView, with no fallback. Sites that failed in the old browser should work now.
+- uBlock Origin can be installed and removed from browser settings, behind a real install prompt.
+- Tabs, private tabs, session restore, bookmarks, history, start page, address/search on the car keyboard, find in page, per-site zoom and desktop mode, filter-list ad blocking with per-site exceptions, the strict popup blocker, downloads, media detection and handoff, fullscreen video, permissions, file chooser, reader mode, and form fill all run on the new engine under the same AutoSpace chrome.
 
 ## Improvements
-- Shard, reworked: real hazard stripes on delete buttons, a true red-cyan-white glitch on press, a machined chrome edge, scanlines that fade down the card, a redline cap on the LED bar, and real values — counts and states — where the hash readouts were. The floating media card takes the theme frame when it has no album art.
+- Bookmarks, history, and the saved session carry over from the old browser. Website logins start fresh: the old engine's cookies cannot move to Gecko.
 
 ## Bug fixes
 - Various bug fixes and stability improvements.
 
 ## Maintenance
-- No maintenance changes in this release.
+- General maintenance. The app is much larger now (the Gecko engine); arm64 only, as before.

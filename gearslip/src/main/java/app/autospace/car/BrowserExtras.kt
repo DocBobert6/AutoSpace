@@ -2,12 +2,6 @@ package app.autospace.car
 
 import android.content.Context
 import android.net.Uri
-import android.webkit.WebResourceResponse
-import android.webkit.WebStorage
-import android.webkit.WebView
-import androidx.webkit.ProfileStore
-import androidx.webkit.WebViewCompat
-import androidx.webkit.WebViewFeature
 import app.autospace.AppSettings
 import java.io.ByteArrayInputStream
 import java.net.URLDecoder
@@ -195,154 +189,16 @@ object BrowserFilter {
         return isBlockedHost(host)
     }
 
-    /** An empty body for a blocked subresource — never used for a main frame. */
-    fun emptyResponse(): WebResourceResponse =
-        WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
 }
 
 /**
- * True private browsing (Notscape PrivateProfile, ported): private tabs run
- * in their own WebView profile (cookies, storage and cache fully separate
- * from the normal profile), and the whole profile is deleted when the last
- * private tab closes — and again at app startup, in case the process died
- * while private tabs were open (profiles persist on disk otherwise).
- * Where the device's WebView provider doesn't support multiple profiles,
- * these calls no-op and private tabs fall back to the older behaviour:
- * nothing is written to history, the saved session, or recently closed.
+ * r229: the WebView halves that lived here — PrivateProfile,
+ * applyWebHardening, cookie/autoplay application, clearWebCache,
+ * clearBrowsingData — are gone with the engine replacement. Gecko
+ * equivalents: private context + wipe and StorageController clears
+ * in GeckoBrowser.kt, cookie behavior on the runtime settings,
+ * autoplay through the permission delegate.
  */
-object PrivateProfile {
-    private const val NAME = "autospace_private"
-
-    fun supported(): Boolean =
-        WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
-
-    /** Assign [wv] to the private profile. Must run before the WebView loads anything. */
-    fun applyTo(wv: WebView) {
-        if (!supported()) return
-        runCatching {
-            ProfileStore.getInstance().getOrCreateProfile(NAME)
-            WebViewCompat.setProfile(wv, NAME)
-        }
-    }
-
-    /** Delete the private profile and everything stored in it. Callers destroy
-     *  private WebViews first — the platform refuses while one still lives. */
-    fun wipe() {
-        if (!supported()) return
-        runCatching { ProfileStore.getInstance().deleteProfile(NAME) }
-    }
-
-    /**
-     * The private profile's cookie manager, or null when profiles
-     * are unsupported. Read-only use: the download path reads the
-     * cookies for one URL at tap time. The profile exists while a
-     * private tab is open, so this is a read, not a creation.
-     */
-    fun cookieManager(): android.webkit.CookieManager? {
-        if (!supported()) return null
-        return runCatching { ProfileStore.getInstance().getOrCreateProfile(NAME).cookieManager }.getOrNull()
-    }
-}
-
-/**
- * WebView hardening baseline (Notscape applyWebHardening, ported with one
- * deliberate omission, flagged in delivery): no file access, no content
- * access, no file-URL access, no mixed content (NEVER), Safe Browsing on
- * where offered, no saved form data. Geolocation is NOT touched here —
- * Robert did not settle that flag, so AutoSpace's existing behaviour
- * (the flag is never set by AutoSpace code, and no geolocation permission
- * callback grants it) is left exactly as-is. Likewise the GearslipField
- * JavaScript interface is NOT removed: CarKeyboard's page-field editing
- * depends on it, and it exposes only focus/blur callbacks, no data.
- */
-fun applyWebHardening(settings: android.webkit.WebSettings) {
-    settings.allowFileAccess = false
-    settings.allowContentAccess = false
-    @Suppress("DEPRECATION")
-    settings.allowFileAccessFromFileURLs = false
-    @Suppress("DEPRECATION")
-    settings.allowUniversalAccessFromFileURLs = false
-    @Suppress("DEPRECATION")
-    settings.saveFormData = false
-    settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
-    // r205: Mariner's zoom controls (BrowserScreen.kt:2375-2377) —
-    // pinch zoom stays available, and the on-screen +/- controls
-    // Mariner hides stay hidden here too.
-    settings.setSupportZoom(true)
-    settings.builtInZoomControls = true
-    settings.displayZoomControls = false
-    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-        settings.safeBrowsingEnabled = true
-    }
-}
-
-/**
- * Cookie controls (r196, adblock A1, Mariner's cookie shapes):
- * accept is global (CookieManager.setAcceptCookie); third-party is
- * per-WebView (setAcceptThirdPartyCookies), blocked when the global
- * toggle is on UNLESS this host carries a per-site exception
- * (r208, compat finding 9, Mariner's applyCookiePolicy shape —
- * the exception is what keeps SSO and embedded logins working).
- * The exception only lifts the third-party block: with Accept
- * cookies off, nothing is stored for any host. DOM storage rides
- * the WebView settings. Called at WebView creation and again on
- * every page start (Mariner re-evaluates the third-party policy
- * per page start, from the tab's current host), and from the
- * settings-sheet callbacks so a flip applies to the live tab at
- * once instead of waiting for a navigation. A null WebView still
- * applies the global half.
- */
-fun applyCookieSettings(context: Context, webView: WebView?) {
-    runCatching {
-        val manager = android.webkit.CookieManager.getInstance()
-        manager.setAcceptCookie(BrowserStore.acceptCookies(context))
-        if (webView != null) {
-            if (!BrowserStore.blockThirdPartyCookies(context)) {
-                manager.setAcceptThirdPartyCookies(webView, true)
-            } else {
-                val host = runCatching {
-                    android.net.Uri.parse(webView.url ?: "").host ?: ""
-                }.getOrDefault("")
-                val excepted = host.isNotBlank() &&
-                    BrowserStore.isSiteCookieExcepted(context, host)
-                manager.setAcceptThirdPartyCookies(webView, excepted)
-            }
-            webView.settings.domStorageEnabled = BrowserStore.domStorageEnabled(context)
-        }
-    }
-}
-
-/**
- * Web autoplay (r201, adblock A6, Mariner's P-m17 shape): only "block"
- * needs a user gesture (mediaPlaybackRequiresUserGesture). Called at
- * WebView creation and from the settings-sheet callback so a flip
- * applies to the live tab at once instead of waiting for a navigation.
- * The muted half rides a document-start script registered at creation
- * (see WebApp, next to the GPC script) — a flag flip cannot re-register
- * it, so muted applies to new tabs like the GPC flag does. A null
- * WebView applies nothing: there is no global half.
- */
-fun applyAutoplaySettings(context: Context, webView: WebView?) {
-    if (webView == null) return
-    runCatching {
-        webView.settings.mediaPlaybackRequiresUserGesture =
-            BrowserStore.autoplayRequiresGesture(BrowserStore.autoplayMode(context))
-    }
-}
-
-/**
- * Session-only cookies (r196, Mariner P-m9): delete every cookie and
- * flush. Mariner does this when the app backgrounds; AutoSpace's
- * browser session ends when the user leaves the browser (see the
- * WebApp DisposableEffect), so they die there instead.
- */
-fun clearSessionCookies() {
-    runCatching {
-        val manager = android.webkit.CookieManager.getInstance()
-        manager.removeAllCookies(null)
-        manager.flush()
-    }
-}
 
 // ---- Clear browsing data (r200, adblock A5) ----
 

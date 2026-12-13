@@ -16,6 +16,12 @@ object Changelog {
 
     val releases = listOf(
         Release(
+            188, "0.5.0-beta.20",
+            listOf(
+                "The browser has a new engine: Firefox's Gecko engine (the same one Notscape Pioneer uses) replaces the system WebView outright. Sites that would not work before should work now. Tabs, private tabs, bookmarks, history, downloads, the car keyboard, ad blocking and the media finder all carry over, and uBlock Origin can be installed from browser settings. Your bookmarks and history are kept; website logins start fresh, because the old engine's cookies cannot move. The app is much larger now — that is the engine.",
+            ),
+        ),
+        Release(
             187, "0.5.0-beta.19",
             listOf(
                 "A second cyberpunk theme, Crimson Rain + Ember: signal red and measured teal on near-black, with squared slab buttons, rocker switches, a red-ring play button, and red mono headers. Shard gets real hazard stripes on delete buttons, a true red-cyan-white glitch on press, a machined chrome edge, scanlines that fade down the card, a redline cap on the LED bar, and real values — counts and states — where the hash readouts were. The floating media card takes the theme frame when it has no album art. Dark only. Pick it in Settings, under Pairs.",

@@ -209,7 +209,7 @@ internal fun downloadConnection(
 
 /** Live cookie lookup for one URL from the default jar (non-private downloads only). */
 private fun liveDownloadCookie(url: String): String? =
-    runCatching { android.webkit.CookieManager.getInstance().getCookie(url) }
+    null
         .getOrNull()?.takeIf { it.isNotBlank() }
 
 /** WorkManager network constraint for one worker enqueue: unmetered only when Wi-Fi-only is on. */

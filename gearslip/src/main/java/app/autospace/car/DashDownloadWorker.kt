@@ -1,7 +1,6 @@
 package app.autospace.car
 
 import android.content.Context
-import android.webkit.CookieManager
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.Clock
 import androidx.media3.datasource.DataSourceBitmapLoader
@@ -219,8 +218,9 @@ class DashDownloadWorker(
 
     /** Live cookie lookup for one URL from the default jar (non-private DASH exports only). */
     private fun liveDashCookie(url: String): String? =
-        runCatching { CookieManager.getInstance().getCookie(url) }
-            .getOrNull()?.takeIf { it.isNotBlank() }
+        // r229: no live jar anymore; the record's tap-time identity
+        // cookie is the cookie source for worker downloads.
+        null
 
     companion object {
         const val KEY_RECORD_ID = "record_id"

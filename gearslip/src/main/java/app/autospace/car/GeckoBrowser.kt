@@ -1,0 +1,1417 @@
+package app.autospace.car
+
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.core.content.ContextCompat
+import app.autospace.GearslipLog
+import org.json.JSONArray
+import org.json.JSONObject
+import org.mozilla.geckoview.AllowOrDeny
+import org.mozilla.geckoview.ContentBlocking
+import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.GeckoRuntime
+import org.mozilla.geckoview.GeckoRuntimeSettings
+import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoSessionSettings
+import org.mozilla.geckoview.StorageController
+import org.mozilla.geckoview.WebExtension
+import org.mozilla.geckoview.WebExtensionController
+import java.io.File
+
+/**
+ * r229: the browser engine, replaced outright. AutoSpace's browser
+ * was system WebView (WebApp.kt's BrowserTab over android.webkit);
+ * Robert ordered the Pioneer/Gecko replacement with no fallback
+ * (2026-12-13), so this object owns the one [GeckoRuntime], every
+ * tab's [GeckoSession], the built-in probe extension (media +
+ * blocking + zoom + form focus, adapted from Notscape Pioneer's
+ * pioneer-probe), uBlock Origin install/management, and every
+ * delegate Gecko needs. The shell (WebApp.kt) keeps AutoSpace's
+ * chrome, themes, car keyboard, sheets and gates; it renders this
+ * state and answers the pending prompts held here as Compose state,
+ * so every prompt is in-Presentation UI, never a phone dialog.
+ *
+ * Standing rules carried over: no CAMERA permission is declared and
+ * camera requests are denied here; there is no certificate proceed
+ * path anywhere; pages are never themed (preferred color scheme is
+ * the system scheme only, so a page's own prefers-color-scheme
+ * works and nothing is force-darkened).
+ */
+object GeckoBrowser {
+
+    private const val PROBE_LOCATION = "resource://android/assets/extensions/autospace-probe/"
+    private const val PROBE_ID = "autospace-probe@autospace"
+    private const val PROBE_APP = "autospace"
+    private const val PRIVATE_CONTEXT_ID = "autospace-private"
+    const val UBLOCK_ID = "uBlock0@raymondhill.net"
+    private const val UBLOCK_AMO_URL =
+        "https://addons.mozilla.org/firefox/downloads/latest/ublock-origin/latest.xpi"
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var runtime: GeckoRuntime? = null
+    private var appContext: Context? = null
+    private var probeExtension: WebExtension? = null
+    private var backgroundPort: WebExtension.Port? = null
+    private var nextTabId = 1
+
+    /** Every live tab, in switcher order. */
+    val tabs = mutableStateListOf<GeckoTab>()
+
+    /** uBlock Origin state line for settings ("not installed", "installed 1.x", …). */
+    val uBlockState = mutableStateOf("not installed")
+
+    /** True once the probe background script has connected. */
+    val probeAlive = mutableStateOf(false)
+
+    // ---- Shell callbacks (set by WebApp on entry, cleared on leave) ----
+    var onNavigate: ((GeckoTab, String, String) -> Unit)? = null
+    var onDownload: ((GeckoTab, String, String?, String?) -> Unit)? = null
+    var onLongPress: ((GeckoTab, String?, String?) -> Unit)? = null
+    var onPopupBlocked: ((String) -> Unit)? = null
+    var onExternalScheme: ((String) -> Unit)? = null
+    var onHttpsWarn: ((GeckoTab, String) -> Unit)? = null
+    var onVideoPopupTap: ((GeckoTab, String, Boolean) -> Unit)? = null
+    var onTabCreatedByEngine: ((GeckoTab) -> Unit)? = null
+    var onTabClosedByEngine: ((GeckoTab) -> Unit)? = null
+    var onFieldFocus: ((GeckoTab, String) -> Unit)? = null
+    var onFieldBlur: (() -> Unit)? = null
+    var onReaderResult: ((GeckoTab, Article?) -> Unit)? = null
+    var onPageHtml: ((GeckoTab, String) -> Unit)? = null
+
+    // ---- Pending prompts, rendered by the shell as overlays ----
+    class PermissionAsk(
+        val tab: GeckoTab,
+        val host: String,
+        val label: String,
+        val answer: (Boolean) -> Unit,
+    )
+    val permissionAsk = mutableStateOf<PermissionAsk?>(null)
+
+    class JsAsk(
+        val title: String,
+        val message: String,
+        val kind: String, // alert | confirm | prompt | auth
+        val defaultValue: String,
+        val answer: (Boolean, String) -> Unit,
+    )
+    val jsAsk = mutableStateOf<JsAsk?>(null)
+
+    class FileAsk(
+        val mimeTypes: List<String>,
+        val multiple: Boolean,
+        val answer: (List<Uri>?) -> Unit,
+    )
+    val fileAsk = mutableStateOf<FileAsk?>(null)
+
+    class ExtensionAsk(
+        val name: String,
+        val permissions: List<String>,
+        val answer: (Boolean) -> Unit,
+    )
+    val extensionAsk = mutableStateOf<ExtensionAsk?>(null)
+
+    /** One tab: its session plus the Compose state the shell renders. */
+    class GeckoTab(
+        val id: Int,
+        val isPrivate: Boolean,
+        val session: GeckoSession,
+        val isPopup: Boolean = false,
+    ) {
+        val url = mutableStateOf("")
+        val title = mutableStateOf("")
+        val canGoBack = mutableStateOf(false)
+        val canGoForward = mutableStateOf(false)
+        val progress = mutableIntStateOf(0)
+        val loading = mutableStateOf(false)
+        val fullscreen = mutableStateOf(false)
+        val desktopMode = mutableStateOf(false)
+        val isStartPage = mutableStateOf(false)
+        val loadError = mutableStateOf<String?>(null)
+        val scrollY = mutableIntStateOf(0)
+        val findOrdinal = mutableIntStateOf(0)
+        val findCount = mutableIntStateOf(0)
+        val foundMedia = mutableStateListOf<FoundMedia>()
+        var sessionStateJson: String? = null
+        var lastNavigatedUrl: String? = null
+        var loadStarted = false
+        var probePort: WebExtension.Port? = null
+        val httpOnlyHosts = mutableSetOf<String>()
+        val httpsSeenHosts = mutableSetOf<String>()
+    }
+
+    private fun log(line: String) = GearslipLog.i("gecko: $line")
+
+    /** Creates the runtime on first use. Safe to call on every entry. */
+    fun ensureRuntime(context: Context): GeckoRuntime {
+        appContext = context.applicationContext
+        runtime?.let { return it }
+        val ctx = context.applicationContext
+        val settings = GeckoRuntimeSettings.Builder()
+            .contentBlocking(
+                ContentBlocking.Settings.Builder()
+                    .enhancedTrackingProtectionLevel(ContentBlocking.EtpLevel.STRICT)
+                    .cookieBehavior(cookieBehavior(ctx))
+                    .build()
+            )
+            // Pages render as authored: system scheme only, never
+            // force-darkened to match the car theme.
+            .preferredColorScheme(GeckoRuntimeSettings.COLOR_SCHEME_SYSTEM)
+            .globalPrivacyControlEnabled(BrowserStore.gpcEnabled(ctx))
+            .build()
+        val rt = GeckoRuntime.create(ctx, settings)
+        runtime = rt
+        installProbe(rt)
+        refreshUBlockState(rt)
+        log("runtime created (GeckoView 160 pin)")
+        return rt
+    }
+
+    private fun cookieBehavior(context: Context): Int {
+        if (!BrowserStore.acceptCookies(context)) {
+            return ContentBlocking.CookieBehavior.ACCEPT_NONE
+        }
+        return if (BrowserStore.blockThirdPartyCookies(context)) {
+            ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS
+        } else {
+            ContentBlocking.CookieBehavior.ACCEPT_NON_TRACKERS
+        }
+    }
+
+    /** Re-applies cookie + GPC settings live after a settings change. */
+    fun applyPrivacySettings(context: Context) {
+        val rt = runtime ?: return
+        runCatching {
+            rt.settings.contentBlocking.setCookieBehavior(cookieBehavior(context))
+            rt.settings.setGlobalPrivacyControlEnabled(BrowserStore.gpcEnabled(context))
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Tabs
+    // ------------------------------------------------------------------
+
+    fun createTab(
+        context: Context,
+        isPrivate: Boolean,
+        isPopup: Boolean = false,
+        openSession: Boolean = true,
+    ): GeckoTab {
+        val rt = ensureRuntime(context)
+        val session = if (isPrivate) {
+            GeckoSession(
+                GeckoSessionSettings.Builder()
+                    .usePrivateMode(true)
+                    .contextId(PRIVATE_CONTEXT_ID)
+                    .build()
+            )
+        } else {
+            GeckoSession()
+        }
+        val tab = GeckoTab(nextTabId++, isPrivate, session, isPopup)
+        attachDelegates(tab)
+        tabs += tab
+        if (openSession) {
+            session.open(rt)
+        }
+        registerProbeSession(session)
+        return tab
+    }
+
+    fun selectTab(tab: GeckoTab) {
+        tabs.forEach { other ->
+            if (other !== tab && other.session.isOpen) {
+                runCatching { other.session.setActive(false) }
+            }
+        }
+        if (tab.session.isOpen) {
+            runCatching {
+                tab.session.setActive(true)
+                tab.session.setFocused(true)
+            }
+        }
+    }
+
+    fun closeTab(tab: GeckoTab) {
+        tabs.remove(tab)
+        runCatching { tab.probePort?.disconnect() }
+        tab.probePort = null
+        runCatching { tab.session.close() }
+        if (tab.isPrivate && tabs.none { it.isPrivate }) wipePrivateData()
+    }
+
+    /** Leaving the browser: every tab closes (the old WebView
+     *  behaviour), private data wipes, the runtime stays warm. */
+    fun closeAllTabs() {
+        val hadPrivate = tabs.any { it.isPrivate }
+        tabs.toList().forEach { tab ->
+            runCatching { tab.probePort?.disconnect() }
+            runCatching { tab.session.close() }
+        }
+        tabs.clear()
+        if (hadPrivate) wipePrivateData()
+    }
+
+    fun wipePrivateData() {
+        val rt = runtime ?: return
+        runCatching {
+            rt.storageController.clearDataForSessionContext(PRIVATE_CONTEXT_ID)
+        }
+        appContext?.let { BrowserDownloads.deletePrivateDownloads(it) }
+    }
+
+    /** Startup cleanup for a dead process's private context. The
+     *  runtime may not exist yet; creating it here would slow every
+     *  cold start for a wipe, so this only runs when it already does
+     *  (the first browser entry wipes before any private tab opens
+     *  via [closeAllTabs] state — private sessions are memory-only
+     *  in Gecko, so nothing persists across process death anyway). */
+    fun startupPrivateCleanup(context: Context) {
+        BrowserDownloads.deletePrivateDownloads(context.applicationContext)
+        if (runtime != null) wipePrivateData()
+    }
+
+    fun load(tab: GeckoTab, url: String) {
+        val ctx = appContext ?: return
+        val rt = ensureRuntime(ctx)
+        tab.isStartPage.value = false
+        tab.loadError.value = null
+        if (!tab.session.isOpen) tab.session.open(rt)
+        runCatching {
+            tab.session.setActive(true)
+            tab.session.setFocused(true)
+        }
+        tab.session.loadUri(url)
+    }
+
+    fun reload(tab: GeckoTab) = runCatching { tab.session.reload() }.let { }
+    fun stop(tab: GeckoTab) = runCatching { tab.session.stop() }.let { }
+    fun goBack(tab: GeckoTab) = runCatching { tab.session.goBack() }.let { }
+    fun goForward(tab: GeckoTab) = runCatching { tab.session.goForward() }.let { }
+
+    fun setDesktopMode(tab: GeckoTab, desktop: Boolean) {
+        tab.desktopMode.value = desktop
+        runCatching {
+            tab.session.settings.userAgentMode =
+                if (desktop) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+                else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+            tab.session.settings.viewportMode =
+                if (desktop) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
+                else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+        }
+        if (tab.url.value.isNotBlank()) reload(tab)
+    }
+
+    fun find(tab: GeckoTab, query: String) {
+        runCatching {
+            tab.session.finder.setDisplayFlags(GeckoSession.FINDER_DISPLAY_HIGHLIGHT_ALL)
+            tab.session.finder.find(query, GeckoSession.FINDER_FIND_FORWARD)
+                .accept({ result ->
+                    if (result != null) {
+                        tab.findOrdinal.value = result.current
+                        tab.findCount.value = result.total
+                    }
+                }, { })
+        }
+    }
+
+    fun findNext(tab: GeckoTab, forward: Boolean) {
+        runCatching {
+            val flags = if (forward) GeckoSession.FINDER_FIND_FORWARD
+            else GeckoSession.FINDER_FIND_BACKWARDS
+            tab.session.finder.find(null, flags).accept({ result ->
+                if (result != null) {
+                    tab.findOrdinal.value = result.current
+                    tab.findCount.value = result.total
+                }
+            }, { })
+        }
+    }
+
+    fun clearFind(tab: GeckoTab) {
+        runCatching { tab.session.finder.clear() }
+        tab.findOrdinal.value = 0
+        tab.findCount.value = 0
+    }
+
+    /** Pushes the tab's effective text zoom to its probe port. The
+     *  probe also asks on load (zoom-query), so a missed push is
+     *  not fatal. */
+    fun pushZoom(tab: GeckoTab) {
+        val ctx = appContext ?: return
+        val host = hostOf(tab.url.value)
+        val percent = BrowserStore.effectiveTextZoom(
+            if (host.isBlank()) 0 else BrowserStore.siteZoom(ctx, host),
+            BrowserStore.textZoom(ctx),
+        )
+        postToTab(tab, JSONObject().apply {
+            put("type", "zoom")
+            put("factor", percent / 100.0)
+        })
+    }
+
+    fun runMediaScan(tab: GeckoTab) =
+        postToTab(tab, JSONObject().put("type", "media-scan"))
+
+    fun requestReader(tab: GeckoTab) =
+        postToTab(tab, JSONObject().put("type", "reader-request"))
+
+    fun requestPageHtml(tab: GeckoTab) =
+        postToTab(tab, JSONObject().put("type", "page-html-request"))
+
+    fun setFieldValue(tab: GeckoTab, value: String) =
+        postToTab(tab, JSONObject().apply {
+            put("type", "set-field")
+            put("value", value)
+        })
+
+    fun submitField(tab: GeckoTab) =
+        postToTab(tab, JSONObject().put("type", "submit-field"))
+
+    fun blurField(tab: GeckoTab) =
+        postToTab(tab, JSONObject().put("type", "blur-field"))
+
+    private fun postToTab(tab: GeckoTab, message: JSONObject) {
+        runCatching { tab.probePort?.postMessage(message) }
+    }
+
+    fun hostOf(url: String): String =
+        runCatching { Uri.parse(url).host ?: "" }.getOrDefault("").lowercase()
+
+    // ------------------------------------------------------------------
+    // Delegates
+    // ------------------------------------------------------------------
+
+    private fun attachDelegates(tab: GeckoTab) {
+        val session = tab.session
+        val ctx = appContext
+
+        session.setContentBlockingDelegate(object : ContentBlocking.Delegate {
+            override fun onContentBlocked(
+                session: GeckoSession,
+                event: ContentBlocking.BlockEvent,
+            ) {
+                if (!event.isBlocking()) return
+                val at = event.antiTrackingCategory
+                val category = when {
+                    at and (ContentBlocking.AntiTracking.AD or
+                        ContentBlocking.AntiTracking.ANALYTIC) != 0 ->
+                        FilterEngine.CAT_ADS
+                    at == 0 -> FilterEngine.CAT_OTHER
+                    else -> FilterEngine.CAT_TRACKER
+                }
+                FilterLists.noteBlockedFor(tab.id, category, "", tab.isPrivate)
+            }
+        })
+
+        session.navigationDelegate = object : GeckoSession.NavigationDelegate {
+            override fun onLocationChange(
+                session: GeckoSession,
+                url: String?,
+                perms: List<GeckoSession.PermissionDelegate.ContentPermission>,
+                hasUserGesture: Boolean,
+            ) {
+                tab.url.value = if (url == "about:blank") "" else (url ?: "")
+                val u = url ?: return
+                if (u == tab.lastNavigatedUrl) return
+                if (u == "about:blank") return
+                if (!u.startsWith("http://") && !u.startsWith("https://")) return
+                tab.lastNavigatedUrl = u
+                tab.foundMedia.clear()
+                FilterLists.resetTabCount(tab.id)
+                if (u.startsWith("https://")) {
+                    val h = hostOf(u)
+                    if (h.isNotBlank()) tab.httpsSeenHosts += h
+                }
+                if (!tab.isPrivate) onNavigate?.invoke(tab, u, tab.title.value)
+            }
+
+            override fun onLoadRequest(
+                session: GeckoSession,
+                request: GeckoSession.NavigationDelegate.LoadRequest,
+            ): GeckoResult<AllowOrDeny>? {
+                val u = request.uri
+                val scheme = u.substringBefore(':', "").lowercase()
+                // External schemes never load in the browser: the
+                // shell asks first (r207 behaviour), tel: included.
+                if (scheme.isNotBlank() && scheme !in setOf(
+                        "http", "https", "about", "data", "blob", "file",
+                        "view-source", "moz-extension", "resource",
+                    )
+                ) {
+                    mainHandler.post { onExternalScheme?.invoke(u) }
+                    return GeckoResult.fromValue(AllowOrDeny.DENY)
+                }
+                if (request.target ==
+                    GeckoSession.NavigationDelegate.TARGET_WINDOW_CURRENT &&
+                    (u.startsWith("http://") || u.startsWith("https://"))
+                ) {
+                    val context = ctx ?: return null
+                    // HTTPS-only: in-page http loads upgrade or warn.
+                    if (BrowserStore.httpsOnly(context) &&
+                        !request.isDirectNavigation && u.startsWith("http://")
+                    ) {
+                        val host = hostOf(u)
+                        if (!BrowserStore.isHttpsException(context, host)) {
+                            val upgraded = httpsUpgradeFor(tab.httpOnlyHosts, u)
+                            if (upgraded != null) {
+                                mainHandler.post { load(tab, upgraded) }
+                            } else {
+                                mainHandler.post { onHttpsWarn?.invoke(tab, u) }
+                            }
+                            return GeckoResult.fromValue(AllowOrDeny.DENY)
+                        }
+                    }
+                    // Open links in a new tab (same privacy class).
+                    if (BrowserStore.openLinksInNewTab(context) &&
+                        request.hasUserGesture &&
+                        !isAnchorLink(tab.url.value, u)
+                    ) {
+                        val newTab = createTab(context, tab.isPrivate)
+                        mainHandler.post {
+                            onTabCreatedByEngine?.invoke(newTab)
+                            load(newTab, u)
+                        }
+                        return GeckoResult.fromValue(AllowOrDeny.DENY)
+                    }
+                    // Strict popup blocker, popunder half: a
+                    // gesture-less main-frame hop to a document-
+                    // blocked host is captured, never loaded.
+                    if (!request.hasUserGesture && !request.isDirectNavigation &&
+                        BrowserStore.popupStrict(context)
+                    ) {
+                        val targetHost = hostOf(u)
+                        val hereHost = hostOf(tab.url.value)
+                        val setting = BrowserStore.popupSetting(context, hereHost)
+                        if (setting != BrowserStore.PopupSetting.ALLOW &&
+                            targetHost.isNotBlank() && hereHost.isNotBlank() &&
+                            targetHost != hereHost &&
+                            FilterEngine.isDocumentBlocked(targetHost, pathOf(u), hereHost)
+                        ) {
+                            if (setting != BrowserStore.PopupSetting.BLOCK) {
+                                mainHandler.post { onPopupBlocked?.invoke(u) }
+                            }
+                            return GeckoResult.fromValue(AllowOrDeny.DENY)
+                        }
+                    }
+                }
+                return null
+            }
+
+            override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
+                tab.canGoBack.value = canGoBack
+            }
+
+            override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) {
+                tab.canGoForward.value = canGoForward
+            }
+
+            override fun onNewSession(
+                session: GeckoSession,
+                uri: String,
+            ): GeckoResult<GeckoSession>? {
+                val context = ctx ?: return null
+                val sourceHost = hostOf(tab.url.value)
+                val setting = BrowserStore.popupSetting(context, sourceHost)
+                val strict = BrowserStore.popupStrict(context)
+                if (setting == BrowserStore.PopupSetting.BLOCK) return null
+                if (strict && setting != BrowserStore.PopupSetting.ALLOW) {
+                    // Captured, not opened: the shell shows the
+                    // blocked-popup notice with an open-anyway path.
+                    mainHandler.post { onPopupBlocked?.invoke(uri) }
+                    return null
+                }
+                val newTab = createTab(
+                    context, tab.isPrivate, isPopup = true, openSession = false,
+                )
+                mainHandler.post {
+                    onTabCreatedByEngine?.invoke(newTab)
+                    // Gecko opens the returned session itself and
+                    // may or may not load the URI; load it only
+                    // while still blank (Pioneer's alpha.13 rule).
+                    mainHandler.postDelayed({
+                        if (newTab.session.isOpen && !newTab.loadStarted &&
+                            newTab.url.value.isBlank() && uri.isNotBlank()
+                        ) {
+                            load(newTab, uri)
+                        }
+                    }, 500)
+                }
+                return GeckoResult.fromValue(newTab.session)
+            }
+        }
+
+        session.scrollDelegate = object : GeckoSession.ScrollDelegate {
+            override fun onScrollChanged(session: GeckoSession, scrollX: Int, scrollY: Int) {
+                tab.scrollY.intValue = scrollY
+            }
+        }
+
+        session.progressDelegate = object : GeckoSession.ProgressDelegate {
+            override fun onPageStart(session: GeckoSession, url: String) {
+                if (url != "about:blank") {
+                    tab.loadStarted = true
+                    tab.loading.value = true
+                    tab.loadError.value = null
+                }
+            }
+
+            override fun onPageStop(session: GeckoSession, success: Boolean) {
+                tab.loading.value = false
+                tab.progress.intValue = 100
+                if (!success && tab.url.value.startsWith("https://")) {
+                    // HTTPS-first fallback: a failed upgrade falls
+                    // back to plain http once per host, unless the
+                    // host has loaded over https before.
+                    val host = hostOf(tab.url.value)
+                    if (host.isNotBlank() && host !in tab.httpsSeenHosts &&
+                        host !in tab.httpOnlyHosts
+                    ) {
+                        tab.httpOnlyHosts += host
+                        val http = "http://" + tab.url.value.removePrefix("https://")
+                        mainHandler.post { load(tab, http) }
+                        return
+                    }
+                }
+                if (!success) tab.loadError.value = "This page could not be loaded."
+                pushZoom(tab)
+            }
+
+            override fun onProgressChange(session: GeckoSession, progress: Int) {
+                tab.progress.intValue = progress
+            }
+
+            override fun onSessionStateChange(
+                session: GeckoSession,
+                state: GeckoSession.SessionState,
+            ) {
+                tab.sessionStateJson = state.toString()
+            }
+        }
+
+        session.contentDelegate = object : GeckoSession.ContentDelegate {
+            override fun onTitleChange(session: GeckoSession, title: String?) {
+                if (!title.isNullOrBlank()) {
+                    tab.title.value = title
+                    if (!tab.isPrivate && tab.url.value.startsWith("http")) {
+                        appContext?.let {
+                            BrowserStore.updateHistoryTitle(it, tab.url.value, title)
+                        }
+                    }
+                }
+            }
+
+            override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) {
+                tab.fullscreen.value = fullScreen
+            }
+
+            override fun onExternalResponse(
+                session: GeckoSession,
+                response: org.mozilla.geckoview.WebResponse,
+            ) {
+                val uri = response.uri
+                val disposition = response.headers["Content-Disposition"]
+                val mime = response.headers["Content-Type"]
+                runCatching { response.body?.close() }
+                mainHandler.post { onDownload?.invoke(tab, uri, disposition, mime) }
+            }
+
+            override fun onCloseRequest(session: GeckoSession) {
+                if (tab.isPopup) {
+                    closeTab(tab)
+                    mainHandler.post { onTabClosedByEngine?.invoke(tab) }
+                }
+            }
+
+            override fun onCrash(session: GeckoSession) {
+                tab.loading.value = false
+                tab.loadError.value = "This page crashed. Reload to try again."
+                log("tab ${tab.id} session crashed")
+            }
+
+            override fun onContextMenu(
+                session: GeckoSession,
+                screenX: Int,
+                screenY: Int,
+                element: GeckoSession.ContentDelegate.ContextElement,
+            ) {
+                val imageUrl = if (
+                    element.type == GeckoSession.ContentDelegate.ContextElement.TYPE_IMAGE
+                ) element.srcUri else null
+                if (element.linkUri != null || imageUrl != null) {
+                    mainHandler.post {
+                        onLongPress?.invoke(tab, element.linkUri, imageUrl)
+                    }
+                }
+            }
+        }
+
+        session.permissionDelegate = permissionDelegate(tab)
+        session.promptDelegate = promptDelegate(tab)
+    }
+
+    private fun pathOf(url: String): String =
+        runCatching { Uri.parse(url).path ?: "/" }.getOrDefault("/")
+
+    // ------------------------------------------------------------------
+    // Permissions: camera always denied (no permission declared),
+    // geolocation/mic prompt in-Presentation, DRM/storage granted,
+    // autoplay follows the stored mode, notifications denied.
+    // ------------------------------------------------------------------
+
+    private fun permissionDelegate(tab: GeckoTab) =
+        object : GeckoSession.PermissionDelegate {
+            override fun onContentPermissionRequest(
+                session: GeckoSession,
+                request: GeckoSession.PermissionDelegate.ContentPermission,
+            ): GeckoResult<Int>? {
+                val context = appContext
+                return when (request.permission) {
+                    GeckoSession.PermissionDelegate.PERMISSION_DESKTOP_NOTIFICATION ->
+                        GeckoResult.fromValue(
+                            GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
+                        )
+                    GeckoSession.PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS,
+                    GeckoSession.PermissionDelegate.PERMISSION_PERSISTENT_STORAGE ->
+                        GeckoResult.fromValue(
+                            GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                        )
+                    GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE,
+                    GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE -> {
+                        val mode = context?.let { BrowserStore.autoplayMode(it) } ?: "allow"
+                        GeckoResult.fromValue(
+                            if (BrowserStore.autoplayRequiresGesture(mode)) {
+                                GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
+                            } else {
+                                GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                            }
+                        )
+                    }
+                    GeckoSession.PermissionDelegate.PERMISSION_GEOLOCATION -> {
+                        val host = hostOf(request.uri ?: tab.url.value)
+                        val result = GeckoResult<Int>()
+                        askPermission(tab, host, "use your location") { allow ->
+                            val osOk = context != null && (
+                                ContextCompat.checkSelfPermission(
+                                    context, android.Manifest.permission.ACCESS_FINE_LOCATION,
+                                ) == PackageManager.PERMISSION_GRANTED ||
+                                    ContextCompat.checkSelfPermission(
+                                        context,
+                                        android.Manifest.permission.ACCESS_COARSE_LOCATION,
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                )
+                            result.complete(
+                                if (allow && osOk) {
+                                    GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                                } else {
+                                    GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
+                                }
+                            )
+                        }
+                        result
+                    }
+                    else -> GeckoResult.fromValue(
+                        GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
+                    )
+                }
+            }
+
+            override fun onAndroidPermissionsRequest(
+                session: GeckoSession,
+                permissions: Array<out String>?,
+                callback: GeckoSession.PermissionDelegate.Callback,
+            ) {
+                // No OS permission is ever granted from a page. The
+                // app's own grants (location for the car, mic for
+                // voice) are the user's, made in system settings.
+                callback.reject()
+            }
+
+            override fun onMediaPermissionRequest(
+                session: GeckoSession,
+                uri: String,
+                video: Array<out GeckoSession.PermissionDelegate.MediaSource>?,
+                audio: Array<out GeckoSession.PermissionDelegate.MediaSource>?,
+                callback: GeckoSession.PermissionDelegate.MediaCallback,
+            ) {
+                // Camera: always denied — the permission is not
+                // declared, by Robert's standing decision. Mic-only
+                // requests prompt; the OS grant must already exist.
+                val wantsVideo = !video.isNullOrEmpty()
+                val wantsAudio = !audio.isNullOrEmpty()
+                if (wantsVideo || !wantsAudio) {
+                    callback.reject()
+                    return
+                }
+                val host = hostOf(uri)
+                askPermission(tab, host, "use your microphone") { allow ->
+                    val context = appContext
+                    val osOk = context != null && ContextCompat.checkSelfPermission(
+                        context, android.Manifest.permission.RECORD_AUDIO,
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (allow && osOk) {
+                        callback.grant(null, audio?.firstOrNull())
+                    } else {
+                        callback.reject()
+                    }
+                }
+            }
+        }
+
+    private fun askPermission(
+        tab: GeckoTab,
+        host: String,
+        label: String,
+        answer: (Boolean) -> Unit,
+    ) {
+        // A second ask replaces the first, answered as denied so
+        // no page promise hangs.
+        permissionAsk.value?.answer?.invoke(false)
+        permissionAsk.value = PermissionAsk(tab, host, label) { allow ->
+            permissionAsk.value = null
+            answer(allow)
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Prompts: JS dialogs, file chooser, popups — all answered from
+    // in-Presentation UI held in Compose state above.
+    // ------------------------------------------------------------------
+
+    private fun promptDelegate(tab: GeckoTab) =
+        object : GeckoSession.PromptDelegate {
+            override fun onAlertPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.AlertPrompt,
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
+                val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                jsAsk.value = JsAsk(prompt.title ?: "", prompt.message ?: "", "alert", "") { _, _ ->
+                    jsAsk.value = null
+                    result.complete(prompt.dismiss())
+                }
+                return result
+            }
+
+            override fun onButtonPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.ButtonPrompt,
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
+                val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                jsAsk.value = JsAsk(prompt.title ?: "", prompt.message ?: "", "confirm", "") { ok, _ ->
+                    jsAsk.value = null
+                    result.complete(
+                        if (ok) prompt.confirm(
+                            GeckoSession.PromptDelegate.ButtonPrompt.Type.POSITIVE,
+                        ) else prompt.dismiss()
+                    )
+                }
+                return result
+            }
+
+            override fun onTextPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.TextPrompt,
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
+                val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                jsAsk.value = JsAsk(
+                    prompt.title ?: "", prompt.message ?: "", "prompt",
+                    prompt.defaultValue ?: "",
+                ) { ok, value ->
+                    jsAsk.value = null
+                    result.complete(if (ok) prompt.confirm(value) else prompt.dismiss())
+                }
+                return result
+            }
+
+            override fun onAuthPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.AuthPrompt,
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
+                val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                jsAsk.value = JsAsk(
+                    "Sign in", prompt.message ?: hostOf(tab.url.value), "auth", "",
+                ) { ok, value ->
+                    jsAsk.value = null
+                    if (ok) {
+                        val parts = value.split("\n", limit = 2)
+                        result.complete(
+                            prompt.confirm(parts.getOrElse(0) { "" }, parts.getOrElse(1) { "" })
+                        )
+                    } else {
+                        result.complete(prompt.dismiss())
+                    }
+                }
+                return result
+            }
+
+            override fun onFilePrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.FilePrompt,
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
+                fileAsk.value?.answer?.invoke(null)
+                val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                val multiple =
+                    prompt.type == GeckoSession.PromptDelegate.FilePrompt.Type.MULTIPLE
+                fileAsk.value = FileAsk(
+                    prompt.mimeTypes?.toList() ?: emptyList(), multiple,
+                ) { uris ->
+                    fileAsk.value = null
+                    val converted = uris?.mapNotNull { uri ->
+                        runCatching { toFileUri(uri) }.getOrNull()
+                    }
+                    runCatching {
+                        result.complete(
+                            when {
+                                converted.isNullOrEmpty() -> prompt.dismiss()
+                                converted.size == 1 -> prompt.confirm(appContext, converted[0])
+                                else -> prompt.confirm(appContext, converted.toTypedArray())
+                            }
+                        )
+                    }.onFailure { runCatching { result.complete(prompt.dismiss()) } }
+                }
+                return result
+            }
+
+            override fun onPopupPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.PopupPrompt,
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
+                val context = appContext
+                val sourceHost = hostOf(tab.url.value)
+                val setting = context?.let { BrowserStore.popupSetting(it, sourceHost) }
+                val strict = context?.let { BrowserStore.popupStrict(it) } ?: true
+                return if (setting == BrowserStore.PopupSetting.ALLOW || !strict) {
+                    GeckoResult.fromValue(prompt.allow())
+                } else {
+                    if (setting != BrowserStore.PopupSetting.BLOCK) {
+                        mainHandler.post { onPopupBlocked?.invoke(prompt.targetUri ?: "") }
+                    }
+                    GeckoResult.fromValue(prompt.deny())
+                }
+            }
+        }
+
+    /** content:// picks are copied to a temp file:// Gecko can read
+     *  (Pioneer's Fenix-shaped fix); tree URIs pass through. */
+    private fun toFileUri(uri: Uri): Uri {
+        val context = appContext ?: return uri
+        if (uri.scheme == "file") return uri
+        if (uri.scheme == "content" &&
+            android.provider.DocumentsContract.isTreeUri(uri)
+        ) return uri
+        if (uri.scheme != "content") return uri
+        val name = runCatching {
+            context.contentResolver.query(
+                uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null,
+            )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: "upload"
+        val safe = name.replace(Regex("[^A-Za-z0-9._-]"), "_").takeIf { it.isNotBlank() }
+            ?: "upload"
+        val dir = File(context.cacheDir, "autospace-filechooser").apply { mkdirs() }
+        val tmp = File(dir, "${System.currentTimeMillis()}-$safe")
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            tmp.outputStream().use { out -> input.copyTo(out) }
+        } ?: error("no stream for $uri")
+        return Uri.fromFile(tmp)
+    }
+
+    // ------------------------------------------------------------------
+    // Probe extension + blocking bridge
+    // ------------------------------------------------------------------
+
+    private fun installProbe(rt: GeckoRuntime) {
+        runCatching {
+            rt.webExtensionController.ensureBuiltIn(PROBE_LOCATION, PROBE_ID).accept(
+                { ext ->
+                    if (ext != null) {
+                        probeExtension = ext
+                        runCatching { ext.setMessageDelegate(probeMessageDelegate, PROBE_APP) }
+                        tabs.forEach { registerProbeSession(it.session) }
+                        log("probe extension installed")
+                    }
+                },
+                { e -> log("probe extension FAILED: ${e?.message}") },
+            )
+        }.onFailure { log("probe install threw: ${it.message}") }
+    }
+
+    private fun registerProbeSession(session: GeckoSession) {
+        val ext = probeExtension ?: return
+        runCatching {
+            session.webExtensionController.setMessageDelegate(ext, probeMessageDelegate, PROBE_APP)
+        }
+    }
+
+    private val probePortDelegate = object : WebExtension.PortDelegate {
+        override fun onPortMessage(message: Any, port: WebExtension.Port) = Unit
+        override fun onDisconnect(port: WebExtension.Port) {
+            tabs.forEach { if (it.probePort === port) it.probePort = null }
+        }
+    }
+
+    private val backgroundPortDelegate = object : WebExtension.PortDelegate {
+        override fun onPortMessage(message: Any, port: WebExtension.Port) {
+            if (message !is JSONObject) return
+            when (message.optString("type")) {
+                "rules-request" -> pushRulesUpdate()
+                "background-alive" -> probeAlive.value = true
+                "blocked" -> noteBlockedReport(message)
+                "media-net" -> noteNetMedia(message)
+                "cookies-response" -> CookieBridge.onResponse(message)
+                else -> Unit
+            }
+        }
+
+        override fun onDisconnect(port: WebExtension.Port) {
+            if (backgroundPort === port) {
+                backgroundPort = null
+                probeAlive.value = false
+            }
+        }
+    }
+
+    private val probeMessageDelegate = object : WebExtension.MessageDelegate {
+        override fun onMessage(
+            nativeApp: String,
+            message: Any,
+            sender: WebExtension.MessageSender,
+        ): GeckoResult<Any>? {
+            if (message !is JSONObject) return null
+            val tab = tabs.firstOrNull { it.session === sender.session }
+            return when (message.optString("type")) {
+                "zoom-query" -> {
+                    val ctx = appContext
+                    val host = tab?.let { hostOf(it.url.value) } ?: ""
+                    val percent = if (ctx == null) 100 else BrowserStore.effectiveTextZoom(
+                        if (host.isBlank()) 0 else BrowserStore.siteZoom(ctx, host),
+                        BrowserStore.textZoom(ctx),
+                    )
+                    GeckoResult.fromValue(
+                        JSONObject().put("factor", percent / 100.0) as Any
+                    )
+                }
+                "privacy-query" -> GeckoResult.fromValue(
+                    JSONObject().put("reducedMotion", false) as Any
+                )
+                "autoplay-query" -> {
+                    val ctx = appContext
+                    val mode = ctx?.let { BrowserStore.autoplayMode(it) } ?: "allow"
+                    GeckoResult.fromValue(
+                        JSONObject().put("muted", BrowserStore.autoplayMuted(mode)) as Any
+                    )
+                }
+                "video-popup-query" -> GeckoResult.fromValue(
+                    JSONObject().apply {
+                        put("type", "video-popup-off")
+                        put("off", false)
+                        put("showButton", true)
+                    } as Any
+                )
+                "video-popup-tap" -> {
+                    tab?.let {
+                        mainHandler.post {
+                            onVideoPopupTap?.invoke(it, message.optString("url"), false)
+                        }
+                    }
+                    null
+                }
+                "video-popup-longpress" -> {
+                    tab?.let {
+                        mainHandler.post {
+                            onVideoPopupTap?.invoke(it, message.optString("url"), true)
+                        }
+                    }
+                    null
+                }
+                "media-probe" -> {
+                    val items = message.optJSONArray("items")
+                    if (tab != null && items != null) {
+                        for (i in 0 until items.length()) {
+                            val obj = items.optJSONObject(i) ?: continue
+                            noteMedia(tab, obj.optString("url"))
+                        }
+                    }
+                    null
+                }
+                "field-focus" -> {
+                    tab?.let {
+                        mainHandler.post {
+                            onFieldFocus?.invoke(it, message.optString("value"))
+                        }
+                    }
+                    null
+                }
+                "field-blur" -> {
+                    mainHandler.post { onFieldBlur?.invoke() }
+                    null
+                }
+                "reader-result" -> {
+                    tab?.let { t ->
+                        val article = Article(
+                            title = message.optString("title"),
+                            siteName = message.optString("siteName"),
+                            byline = message.optString("byline"),
+                            url = t.url.value,
+                            contentHtml = message.optString("contentHtml"),
+                        ).takeIf { it.contentHtml.isNotBlank() }
+                        mainHandler.post { onReaderResult?.invoke(t, article) }
+                    }
+                    null
+                }
+                "page-html" -> {
+                    tab?.let { t ->
+                        mainHandler.post { onPageHtml?.invoke(t, message.optString("html")) }
+                    }
+                    null
+                }
+                "cosmetic-query" -> GeckoResult.fromValue(
+                    cosmeticReply(message.optString("host")) as Any
+                )
+                "rules-request" -> GeckoResult.fromValue(rulesUpdateJson() as Any)
+                "blocked" -> {
+                    noteBlockedReport(message)
+                    null
+                }
+                "media-net" -> {
+                    noteNetMedia(message)
+                    null
+                }
+                "background-alive" -> {
+                    probeAlive.value = true
+                    null
+                }
+                "cookies-response" -> {
+                    CookieBridge.onResponse(message)
+                    null
+                }
+                else -> null
+            }
+        }
+
+        override fun onConnect(port: WebExtension.Port) {
+            val session = port.sender?.session
+            if (session == null) {
+                port.setDelegate(backgroundPortDelegate)
+                backgroundPort = port
+                probeAlive.value = true
+                pushRulesUpdate()
+                return
+            }
+            port.setDelegate(probePortDelegate)
+            val tab = tabs.firstOrNull { it.session === session }
+            if (tab != null) {
+                tab.probePort = port
+                pushZoom(tab)
+            }
+        }
+    }
+
+    private fun noteMedia(tab: GeckoTab, url: String) {
+        if (!VideoUrl.isPlayableUrl(url)) return
+        if (tab.foundMedia.size >= 50) return
+        if (tab.foundMedia.none { it.url == url }) {
+            tab.foundMedia.add(0, FoundMedia(url, tab.title.value.takeIf { it.isNotBlank() }))
+        }
+    }
+
+    private fun noteNetMedia(message: JSONObject) {
+        val url = message.optString("url")
+        val pageHost = message.optString("pageHost").lowercase()
+        if (url.isBlank() || pageHost.isBlank()) return
+        val matches = tabs.filter { hostOf(it.url.value) == pageHost }
+        if (matches.size != 1) return
+        noteMedia(matches[0], url)
+    }
+
+    private fun noteBlockedReport(message: JSONObject) {
+        val pageHost = message.optString("pageHost").lowercase()
+        val category = message.optInt("category", FilterEngine.CAT_ADS)
+        val matches = tabs.filter { hostOf(it.url.value) == pageHost }
+        val tab = matches.singleOrNull() ?: return
+        FilterLists.noteBlockedFor(
+            tab.id, category, hostOf(message.optString("url")), tab.isPrivate,
+        )
+    }
+
+    private fun cosmeticReply(host: String): JSONObject {
+        val ctx = appContext
+        val off = ctx != null && BrowserStore.isSiteBlockingOff(ctx, host)
+        return JSONObject().apply {
+            put("type", "cosmetic")
+            put("css", if (off) "" else FilterEngine.cosmeticCss(host))
+        }
+    }
+
+    /** The rules-update payload the probe background script mirrors:
+     *  AutoSpace's compiled FilterEngine state, exported whole. */
+    fun rulesUpdateJson(): JSONObject {
+        val ctx = appContext
+        val config = ctx?.let { FilterLists.blockingConfig(it) }
+        val rules = JSONObject().apply {
+            put("hosts", JSONArray(FilterEngine.listHosts.toList()))
+            put("trackerHosts", JSONArray(FilterEngine.trackerHosts.toList()))
+            put("docHosts", JSONArray(FilterEngine.docHosts.toList()))
+            put("exceptions", JSONArray(FilterEngine.exceptionHosts.toList()))
+            put("neverBlock", JSONArray(FilterEngine.neverBlockHostsSnapshot()))
+            put("builtinHosts", JSONArray(FilterEngine.builtinHosts.toList()))
+            put(
+                "disabledHosts",
+                JSONArray(config?.siteBlockingOff?.toList() ?: emptyList<String>()),
+            )
+            put("blockImagesHosts", JSONArray())
+            put("pathKeywords", JSONArray(FilterEngine.pathKeywordsSnapshot()))
+            put("scoped", JSONArray().apply {
+                for ((host, scoped) in FilterEngine.scopedRules) {
+                    for (r in scoped) {
+                        put(JSONObject().apply {
+                            put("host", host)
+                            if (r.pathPrefix != null) put("pathPrefix", r.pathPrefix)
+                            if (r.domains != null) put("domains", JSONArray(r.domains.toList()))
+                            if (r.notDomains != null) {
+                                put("notDomains", JSONArray(r.notDomains.toList()))
+                            }
+                            put("exception", r.exception)
+                            if (r.thirdParty != null) put("thirdParty", r.thirdParty)
+                            put("important", r.important)
+                            put("category", r.category)
+                            put("document", r.document)
+                        })
+                    }
+                }
+            })
+            put("userNet", JSONArray().apply {
+                for (r in FilterEngine.userNetRules) {
+                    put(JSONObject().apply {
+                        when (r) {
+                            is UserBlockRules.NetRule.Host -> {
+                                put("kind", "host"); put("value", r.host)
+                            }
+                            is UserBlockRules.NetRule.Url -> {
+                                put("kind", "url"); put("value", r.urlKey)
+                            }
+                            is UserBlockRules.NetRule.Allow -> {
+                                put("kind", "allow"); put("value", r.host)
+                            }
+                        }
+                    })
+                }
+            })
+        }
+        return JSONObject().apply {
+            put("type", "rules-update")
+            put("blockAds", config?.blockAds ?: true)
+            put("blockTrackers", config?.blockTrackers ?: true)
+            put("refererPolicy", "")
+            put("rules", rules)
+        }
+    }
+
+    /** Posts a cookies-request to the probe background script;
+     *  false when no background port is open. */
+    fun sendCookieRequest(id: String, url: String): Boolean {
+        val port = backgroundPort ?: return false
+        return runCatching {
+            port.postMessage(JSONObject().apply {
+                put("type", "cookies-request")
+                put("id", id)
+                put("url", url)
+            })
+            true
+        }.getOrDefault(false)
+    }
+
+    fun pushRulesUpdate(): Boolean {
+        val port = backgroundPort ?: return false
+        return runCatching {
+            port.postMessage(rulesUpdateJson())
+            true
+        }.getOrDefault(false)
+    }
+
+    /** Re-push rules after lists land or a blocking toggle flips. */
+    fun syncBlocking() {
+        pushRulesUpdate()
+    }
+
+    // ------------------------------------------------------------------
+    // uBlock Origin: install from AMO behind a real prompt, list,
+    // uninstall. Never auto-approved.
+    // ------------------------------------------------------------------
+
+    fun refreshUBlockState(rt: GeckoRuntime? = runtime) {
+        val controller = rt?.webExtensionController ?: return
+        runCatching {
+            controller.list().accept(
+                { installed ->
+                    val existing = installed?.firstOrNull { it.id == UBLOCK_ID }
+                    uBlockState.value = if (existing != null) {
+                        "installed ${existing.metaData?.version ?: ""}".trim()
+                    } else {
+                        "not installed"
+                    }
+                },
+                { },
+            )
+        }
+    }
+
+    fun installUBlock(context: Context) {
+        val rt = ensureRuntime(context)
+        val controller = rt.webExtensionController
+        var declined = false
+        controller.promptDelegate = object : WebExtensionController.PromptDelegate {
+            override fun onInstallPromptRequest(
+                extension: WebExtension,
+                permissions: Array<String>,
+                origins: Array<String>,
+                dataCollectionPermissions: Array<String>,
+            ): GeckoResult<WebExtension.PermissionPromptResponse> {
+                val result = GeckoResult<WebExtension.PermissionPromptResponse>()
+                extensionAsk.value = ExtensionAsk(
+                    "uBlock Origin", permissions.toList(),
+                ) { allow ->
+                    extensionAsk.value = null
+                    if (!allow) declined = true
+                    result.complete(
+                        WebExtension.PermissionPromptResponse(allow, allow, allow)
+                    )
+                }
+                return result
+            }
+
+            override fun onUpdatePrompt(
+                extension: WebExtension,
+                newPermissions: Array<String>,
+                newOrigins: Array<String>,
+                newDataCollectionPermissions: Array<String>,
+            ): GeckoResult<AllowOrDeny> = GeckoResult.fromValue(AllowOrDeny.ALLOW)
+
+            override fun onOptionalPrompt(
+                extension: WebExtension,
+                permissions: Array<String>,
+                origins: Array<String>,
+                dataCollectionPermissions: Array<String>,
+            ): GeckoResult<AllowOrDeny> = GeckoResult.fromValue(AllowOrDeny.ALLOW)
+        }
+        uBlockState.value = "installing…"
+        runCatching {
+            controller.install(
+                UBLOCK_AMO_URL,
+                WebExtensionController.INSTALLATION_METHOD_MANAGER,
+            ).accept(
+                { ext ->
+                    uBlockState.value =
+                        "installed ${ext?.metaData?.version ?: ""}".trim()
+                    log("uBlock Origin installed")
+                },
+                { e ->
+                    uBlockState.value = if (declined) "declined" else "failed: ${e?.message}"
+                    log("uBlock install failed: ${e?.message}")
+                },
+            )
+        }.onFailure {
+            uBlockState.value = "failed: ${it.message}"
+        }
+    }
+
+    fun uninstallUBlock(context: Context) {
+        val rt = ensureRuntime(context)
+        val controller = rt.webExtensionController
+        runCatching {
+            controller.list().accept(
+                { installed ->
+                    val existing = installed?.firstOrNull { it.id == UBLOCK_ID }
+                    if (existing == null) {
+                        uBlockState.value = "not installed"
+                    } else {
+                        controller.uninstall(existing).accept(
+                            {
+                                uBlockState.value = "not installed"
+                                log("uBlock Origin uninstalled")
+                            },
+                            { e -> log("uBlock uninstall failed: ${e?.message}") },
+                        )
+                    }
+                },
+                { },
+            )
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Data clearing (Gecko storage, replacing the WebView sweep)
+    // ------------------------------------------------------------------
+
+    fun clearData(selection: ClearSelection) {
+        val rt = runtime
+        val ctx = appContext
+        if (selection.history && ctx != null) BrowserStore.clearHistory(ctx)
+        if (rt != null) {
+            var flags = 0L
+            if (selection.cookies) flags = flags or StorageController.ClearFlags.COOKIES
+            if (selection.cache) flags = flags or StorageController.ClearFlags.ALL_CACHES
+            if (selection.siteData) {
+                flags = flags or StorageController.ClearFlags.DOM_STORAGES or
+                    StorageController.ClearFlags.SITE_DATA
+            }
+            if (flags != 0L) runCatching { rt.storageController.clearData(flags) }
+        }
+        if (selection.tabs) closeAllTabs()
+    }
+
+    fun clearDataForHost(host: String) {
+        val rt = runtime ?: return
+        runCatching {
+            rt.storageController.clearDataFromHost(
+                host,
+                StorageController.ClearFlags.ALL,
+            )
+        }
+    }
+}
+
+/** Cookie bridge for downloads: the probe background script answers
+ *  cookies-request with name/value pairs for a URL. Values flow
+ *  straight into the download identity and are never logged. */
+object CookieBridge {
+    private val pending = mutableMapOf<String, (String?) -> Unit>()
+    private var counter = 0
+
+    fun request(url: String, onResult: (String?) -> Unit) {
+        // The background port lives in GeckoBrowser; route through
+        // its rules port by posting the request there. When no port
+        // is open the download proceeds without cookies.
+        val id = "c${++counter}"
+        pending[id] = onResult
+        val sent = GeckoBrowser.sendCookieRequest(id, url)
+        if (!sent) {
+            pending.remove(id)
+            onResult(null)
+        } else {
+            Handler(Looper.getMainLooper()).postDelayed({
+                pending.remove(id)?.invoke(null)
+            }, 3000)
+        }
+    }
+
+    fun onResponse(message: JSONObject) {
+        val id = message.optString("id")
+        val callback = pending.remove(id) ?: return
+        val cookies = message.optJSONArray("cookies")
+        if (cookies == null || cookies.length() == 0) {
+            callback(null)
+            return
+        }
+        val header = (0 until cookies.length()).mapNotNull { i ->
+            val obj = cookies.optJSONObject(i) ?: return@mapNotNull null
+            val name = obj.optString("name")
+            if (name.isBlank()) null else "$name=${obj.optString("value")}"
+        }.joinToString("; ")
+        callback(header.takeIf { it.isNotBlank() })
+    }
+}

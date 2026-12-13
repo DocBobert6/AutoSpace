@@ -271,24 +271,10 @@ object BrowserDownloads {
         if (isPrivate) DownloadManager.Request.VISIBILITY_HIDDEN
         else DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
 
-    /**
-     * Reads the cookies for [url] from the jar the tab actually
-     * uses: the private profile's manager for a private download,
-     * the default manager otherwise. Never the other jar — a
-     * private download must not send non-private cookies, and a
-     * non-private download must not send private ones. Called at
-     * tap time, while the tab is open, so the private profile
-     * exists; null when there are no cookies or the jar cannot
-     * be read. The value is never logged.
-     */
-    fun cookiesForDownload(url: String, isPrivate: Boolean): String? = runCatching {
-        val manager = if (isPrivate) {
-            PrivateProfile.cookieManager()
-        } else {
-            android.webkit.CookieManager.getInstance()
-        }
-        manager?.getCookie(url)
-    }.getOrNull()?.takeIf { it.isNotBlank() }
+    // r229: download cookies now arrive from the Gecko probe's
+    // cookies bridge (CookieBridge in GeckoBrowser.kt) and ride in
+    // through enqueueDownload's cookieHeader parameter. The WebView
+    // cookie jars are gone with the engine replacement.
 
     /** The tap-time identity for one download, from its record. */
     fun identityOf(record: BrowserStore.DownloadRecord): DownloadIdentity =
@@ -353,6 +339,7 @@ object BrowserDownloads {
         isMedia: Boolean? = null,
         referer: String? = null,
         userAgent: String? = null,
+        cookieHeader: String? = null,
     ): BrowserStore.DownloadRecord? {
         val effectiveMedia = isMedia ?: isMediaMime(mimeType)
         // r203: the tap-time identity — the page as Referer, the
@@ -362,7 +349,7 @@ object BrowserDownloads {
         // that were live at tap time.
         val identity = DownloadIdentity(
             referer = referer?.takeIf { it.isNotBlank() },
-            cookie = cookiesForDownload(url, isPrivate),
+            cookie = cookieHeader,
             userAgent = userAgent?.takeIf { it.isNotBlank() },
         )
         when (routeFor(url, effectiveMedia, BrowserStore.segmentedDownloadsEnabled(context))) {

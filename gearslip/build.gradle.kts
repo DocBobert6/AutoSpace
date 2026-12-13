@@ -253,8 +253,12 @@ dependencies {
     implementation(libs.media3.ui)
     // DASH download worker (r160, downloads slice 4).
     implementation(libs.media3.transformer)
-    // Private WebView profiles (r21, androidx.webkit ProfileStore).
-    implementation(libs.androidx.webkit)
+    // r229: androidx.webkit removed with the WebView browser; the
+    // Gecko engine above is the browser now, no fallback.
+    // r229: the browser engine. GeckoView replaces the system WebView
+    // outright (Robert's order, no fallback); arm64-v8a filter above
+    // strips the other ABIs at packaging time.
+    implementation(libs.geckoview)
     // HLS download worker (r159, downloads slice 3).
     implementation(libs.androidx.work.runtime)
     testImplementation(libs.junit)

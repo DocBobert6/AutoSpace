@@ -16,3 +16,8 @@
 # -> WorkManagerInitializer); R8 stripped its no-arg constructor, which killed every launch
 # of r159-r174 before any activity started. Keep it.
 -keepclassmembers class androidx.work.impl.WorkDatabase_Impl { <init>(); }
+
+# r229: GeckoView's JNI bridge reaches its Java classes by name; R8 must
+# not rename or strip them (Pioneer's rule, carried over).
+-keep class org.mozilla.geckoview.** { *; }
+-keep class org.mozilla.gecko.** { *; }
