@@ -232,48 +232,6 @@ fun clearBrowsingDataLabels(selection: ClearSelection): List<String> = buildList
     if (selection.tabs) add("open tabs")
 }
 
-/**
- * Cache half, Mariner's WebCache.clear shape: clearCache(true) on each
- * live WebView, then delete the on-disk cache under cacheDir and
- * codeCacheDir — the WebView disk cache lives there, so this also
- * covers WebViews that no longer exist. Deleting cacheDir wholesale
- * also drops the r193 player segment cache (cacheDir/player); Mariner
- * does the same wholesale delete, and the player re-caches on demand.
- */
-fun clearWebCache(context: Context, webViews: List<WebView?>) {
-    webViews.forEach { webView -> runCatching { webView?.clearCache(true) } }
-    runCatching {
-        listOf(context.cacheDir, context.codeCacheDir).forEach { dir ->
-            dir.listFiles()?.forEach { child ->
-                if (child.isDirectory) child.deleteRecursively() else child.delete()
-            }
-        }
-    }
-}
-
-/**
- * The one shared clear sweep (r200, adblock A5): the clear-data sheet
- * and delete-on-exit run the same function, so the two paths can never
- * drift apart. Bookmarks and downloads are never touched — neither
- * half of the sweep reads or writes them. Recently-closed tabs ride
- * the tabs half (Mariner clears closedTabs in clearBrowsingData too);
- * the per-day blocked-count history is NOT cleared — it holds counts
- * only, no URLs — and video resume positions are NOT cleared either:
- * the approved sweep is the five named traces, and resume is a player
- * feature, not browsing data. Every half is runCatching-guarded, so
- * one failing half never blocks the rest.
- */
-fun clearBrowsingData(context: Context, webViews: List<WebView?>, selection: ClearSelection) {
-    if (selection.history) runCatching { BrowserStore.clearHistory(context) }
-    if (selection.cookies) clearSessionCookies()
-    if (selection.cache) clearWebCache(context, webViews)
-    if (selection.siteData) runCatching { WebStorage.getInstance().deleteAllData() }
-    if (selection.tabs) runCatching {
-        BrowserStore.clearSession(context)
-        BrowserStore.clearRecentlyClosed(context)
-    }
-}
-
 // ---- Session / recently-closed / pin codecs (pure, unit-tested) ----
 
 /** One saved tab or pin: a URL plus its display title. */

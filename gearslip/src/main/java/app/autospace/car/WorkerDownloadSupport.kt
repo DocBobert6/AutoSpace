@@ -209,8 +209,9 @@ internal fun downloadConnection(
 
 /** Live cookie lookup for one URL from the default jar (non-private downloads only). */
 private fun liveDownloadCookie(url: String): String? =
+    // r229: no live jar anymore; the record's tap-time identity
+    // cookie is the cookie source for worker downloads.
     null
-        .getOrNull()?.takeIf { it.isNotBlank() }
 
 /** WorkManager network constraint for one worker enqueue: unmetered only when Wi-Fi-only is on. */
 internal fun workerNetworkConstraints(wifiOnly: Boolean): androidx.work.Constraints {

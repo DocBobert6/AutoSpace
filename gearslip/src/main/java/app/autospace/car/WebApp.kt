@@ -1296,40 +1296,6 @@ internal fun readerParagraphs(html: String): List<String> {
 }
 
 @Composable
-private fun BlockedDetailSheet(tabId: Int, onClose: () -> Unit) {
-    val perTab by FilterLists.blockedPerTabCategories.collectAsState()
-    val recent by FilterLists.blockedRecent.collectAsState()
-    val counts = perTab[tabId] ?: listOf(0L, 0L, 0L)
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        Box(
-            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f))
-                .clickable { onClose() },
-        )
-        GsSheetSurface(
-            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 80.dp),
-        ) {
-            Column(
-                Modifier.padding(20.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text("Blocked on this tab", style = MaterialTheme.typography.titleLarge)
-                Text("Ads: ${counts.getOrElse(0) { 0L }}")
-                Text("Trackers: ${counts.getOrElse(1) { 0L }}")
-                Text("Other: ${counts.getOrElse(2) { 0L }}")
-                val hosts = recent[tabId].orEmpty()
-                if (hosts.isNotEmpty()) {
-                    Text("Recent hosts", style = MaterialTheme.typography.titleMedium)
-                    hosts.take(30).forEach { (host, _) -> Text(host) }
-                }
-                GsButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) {
-                    Text("Close")
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun SearchEngineEditSheet(onClose: () -> Unit, onSaved: () -> Unit) {
     val context = LocalContext.current
     var template by remember { mutableStateOf(BrowserSearch.customTemplate(context)) }

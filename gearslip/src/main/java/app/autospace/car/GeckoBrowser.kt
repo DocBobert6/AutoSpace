@@ -188,7 +188,7 @@ object GeckoBrowser {
         val rt = runtime ?: return
         runCatching {
             rt.settings.contentBlocking.setCookieBehavior(cookieBehavior(context))
-            rt.settings.setGlobalPrivacyControlEnabled(BrowserStore.gpcEnabled(context))
+            rt.settings.globalPrivacyControl = BrowserStore.gpcEnabled(context)
         }
     }
 
@@ -868,8 +868,8 @@ object GeckoBrowser {
                         result.complete(
                             when {
                                 converted.isNullOrEmpty() -> prompt.dismiss()
-                                converted.size == 1 -> prompt.confirm(appContext, converted[0])
-                                else -> prompt.confirm(appContext, converted.toTypedArray())
+                                converted.size == 1 -> prompt.confirm(appContext!!, converted[0])
+                                else -> prompt.confirm(appContext!!, converted.toTypedArray())
                             }
                         )
                     }.onFailure { runCatching { result.complete(prompt.dismiss()) } }
@@ -886,12 +886,12 @@ object GeckoBrowser {
                 val setting = context?.let { BrowserStore.popupSetting(it, sourceHost) }
                 val strict = context?.let { BrowserStore.popupStrict(it) } ?: true
                 return if (setting == BrowserStore.PopupSetting.ALLOW || !strict) {
-                    GeckoResult.fromValue(prompt.allow())
+                    GeckoResult.fromValue(prompt.confirm(AllowOrDeny.ALLOW))
                 } else {
                     if (setting != BrowserStore.PopupSetting.BLOCK) {
                         mainHandler.post { onPopupBlocked?.invoke(prompt.targetUri ?: "") }
                     }
-                    GeckoResult.fromValue(prompt.deny())
+                    GeckoResult.fromValue(prompt.confirm(AllowOrDeny.DENY))
                 }
             }
         }
