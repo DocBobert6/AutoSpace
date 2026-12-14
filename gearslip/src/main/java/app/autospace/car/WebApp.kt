@@ -279,6 +279,27 @@ fun WebApp(content: String) {
         }
     }
 
+    // Back walks page history first, then leaves the browser
+    // (the navigator contract the WebView shell claimed).
+    DisposableEffect(activeTabId) {
+        navigator.backInterceptor = {
+            val current = GeckoBrowser.tabs.firstOrNull { it.id == activeTabId }
+            when {
+                current == null -> false
+                current.fullscreen.value -> {
+                    runCatching { current.session.exitFullScreen() }
+                    current.fullscreen.value = false
+                    true
+                }
+                current.canGoBack.value -> {
+                    GeckoBrowser.goBack(current)
+                    true
+                }
+                else -> false
+            }
+        }
+        onDispose { navigator.backInterceptor = null }
+    }
     DisposableEffect(Unit) {
         GeckoBrowser.onNavigate = { tab, url, title ->
             BrowserStore.recordHistory(context, url, title)
