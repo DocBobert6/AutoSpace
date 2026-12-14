@@ -235,7 +235,7 @@ internal fun httpsWarnNeeded(
  *  classification: password, date, time, month, week, datetime-local,
  *  or text. Password values never reach the app; [value] is the local
  *  masked entry for those, the page value otherwise. */
-internal data class BrowserFieldState(
+data class BrowserFieldState(
     val tabId: Int,
     val token: String,
     val kind: String,
