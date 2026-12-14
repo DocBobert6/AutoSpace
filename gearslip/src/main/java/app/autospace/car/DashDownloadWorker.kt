@@ -2,7 +2,6 @@ package app.autospace.car
 
 import android.content.Context
 import androidx.media3.common.MediaItem
-import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.Clock
 import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.datasource.DefaultDataSource
@@ -50,9 +49,10 @@ import kotlin.coroutines.resume
  * record FAILED and never produces a file, because a partial or
  * undecryptable export wearing a finished name would be a
  * broken file. r233: a picked quality rides on the record as
- * a bitrate; the export's track selection is pinned to it.
- * Auto (no cap) exports the presentation as offered, largest
- * first, exactly as before.
+ * a bitrate; the manifest is narrowed to that video rendition
+ * (audio kept, BaseURL preserved) and exported from a local
+ * file. Auto (no cap) exports the presentation as offered,
+ * largest first, exactly as before.
  *
  * No JVM seam exists for the remux itself (Transformer needs the
  * Android framework and device codecs), so it rests on CI
@@ -213,25 +213,62 @@ class DashDownloadWorker(
             })
             continuation.invokeOnCancellation { transformer.cancel() }
             runCatching {
-                val item = if (qualityMaxBitrate > 0) {
-                    MediaItem.Builder()
-                        .setUri(manifestUrl)
-                        .setTrackSelectionParameters(
-                            TrackSelectionParameters.Builder()
-                                .setMinVideoBitrate(qualityMaxBitrate.toInt())
-                                .setMaxVideoBitrate(qualityMaxBitrate.toInt())
-                                .build(),
-                        )
-                        .build()
-                } else {
-                    MediaItem.fromUri(manifestUrl)
-                }
+                val item = MediaItem.fromUri(
+                    narrowedManifestUri(
+                        manifestUrl, outputFile, identity, snapshot,
+                        isPrivate, qualityMaxBitrate,
+                    ),
+                )
                 transformer.start(item, outputFile.absolutePath)
             }.getOrElse { e ->
                 GearslipLog.e("car browser DASH export FAILED to start: ${GearslipLog.loggableUrl(manifestUrl)} - ${e.message}")
                 if (continuation.isActive) continuation.resume(false)
             }
         }
+
+    /**
+     * r233: the URI to export — the manifest itself for Auto,
+     * or a local copy narrowed to the picked rendition. The
+     * manifest fetch carries the same identity as the export;
+     * any failure falls back to the original manifest rather
+     * than failing a download Auto would have completed.
+     */
+    private fun narrowedManifestUri(
+        manifestUrl: String,
+        outputFile: File,
+        identity: BrowserDownloads.DownloadIdentity,
+        snapshot: BrowserDownloads.CookieSnapshot?,
+        isPrivate: Boolean,
+        qualityMaxBitrate: Long,
+    ): String {
+        if (qualityMaxBitrate <= 0) return manifestUrl
+        return runCatching {
+            val conn = java.net.URL(manifestUrl).openConnection()
+                as java.net.HttpURLConnection
+            conn.connectTimeout = 10_000
+            conn.readTimeout = 15_000
+            val cookie = BrowserDownloads.cookieForDownloadRequest(
+                manifestUrl, snapshot, isPrivate,
+            ) { liveDashCookie(it) }
+            BrowserDownloads.downloadHeaders(
+                BrowserDownloads.DownloadIdentity(
+                    identity.referer, cookie, identity.userAgent,
+                ),
+                includeCredentials = BrowserDownloads.isHttpsUrl(manifestUrl),
+            ).forEach { (name, value) -> conn.setRequestProperty(name, value) }
+            val text = conn.inputStream.use {
+                String(it.readBytes(), Charsets.UTF_8)
+            }
+            val narrowed = filterDashManifest(text, qualityMaxBitrate, manifestUrl)
+            if (narrowed == text) {
+                manifestUrl
+            } else {
+                val file = File(outputFile.parentFile, "narrowed.mpd")
+                file.writeText(narrowed)
+                android.net.Uri.fromFile(file).toString()
+            }
+        }.getOrDefault(manifestUrl)
+    }
 
     /** Live cookie lookup for one URL from the default jar (non-private DASH exports only). */
     private fun liveDashCookie(url: String): String? =

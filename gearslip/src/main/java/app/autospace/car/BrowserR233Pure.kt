@@ -331,3 +331,53 @@ fun dashQualityOptions(manifestUrl: String, mpdText: String): List<QualityOption
         )
     }
 }
+
+/**
+ * An MPD narrowed to one video rendition (r233): video
+ * representations whose bandwidth is not [bandwidth] are
+ * removed, audio and text sets ride along, and a BaseURL
+ * pointing at the manifest's directory is inserted so
+ * relative segment addresses still resolve when the narrowed
+ * manifest is exported from a local file. Returns the
+ * original text when no video representation matches, so a
+ * manifest shape this does not understand exports as offered
+ * rather than broken.
+ */
+fun filterDashManifest(mpdText: String, bandwidth: Long, manifestUrl: String): String {
+    if (bandwidth <= 0) return mpdText
+    var matched = false
+    val narrowed = DASH_ADAPTATION_RE.replace(mpdText) { match ->
+        val attrs = match.groupValues[1]
+        val lower = attrs.lowercase()
+        val isVideo = lower.contains("video") ||
+            (!lower.contains("audio") && !lower.contains("text"))
+        if (!isVideo) {
+            match.value
+        } else {
+            val body = Regex(
+                """<Representation\b[^>]*(?:/>|>.*?</Representation>)""",
+                setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+            ).replace(match.groupValues[2]) { rep ->
+                val repBandwidth = xmlAttr(rep.value, "bandwidth")?.toLongOrNull()
+                if (repBandwidth == bandwidth) {
+                    matched = true
+                    rep.value
+                } else {
+                    ""
+                }
+            }
+            "<AdaptationSet$attrs>$body</AdaptationSet>"
+        }
+    }
+    if (!matched) return mpdText
+    val base = manifestUrl.substringBefore('?').substringBefore('#')
+        .substringBeforeLast('/', "")
+    if (base.isBlank() || narrowed.contains("<BaseURL", ignoreCase = true)) {
+        return narrowed
+    }
+    val mpdTag = Regex("""<MPD\b[^>]*>""", RegexOption.IGNORE_CASE).find(narrowed)
+        ?: return narrowed
+    return narrowed.substring(0, mpdTag.range.last + 1) +
+        "<BaseURL>$base/</BaseURL>" +
+        narrowed.substring(mpdTag.range.last + 1)
+}

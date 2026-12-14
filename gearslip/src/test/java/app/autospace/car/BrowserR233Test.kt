@@ -194,6 +194,36 @@ class BrowserR233Test {
     }
 
     @Test
+    fun filterDashManifestKeepsPickedVideoAndAudio() {
+        val mpd = "<MPD><Period>" +
+            "<AdaptationSet mimeType=\"video/mp4\">" +
+            "<Representation id=\"v1\" bandwidth=\"1000000\"><BaseURL>v1.mp4</BaseURL></Representation>" +
+            "<Representation id=\"v2\" bandwidth=\"4000000\"><BaseURL>v2.mp4</BaseURL></Representation>" +
+            "</AdaptationSet>" +
+            "<AdaptationSet mimeType=\"audio/mp4\">" +
+            "<Representation id=\"a1\" bandwidth=\"128000\"><BaseURL>a1.mp4</BaseURL></Representation>" +
+            "</AdaptationSet></Period></MPD>"
+        val narrowed = filterDashManifest(
+            mpd, 1_000_000L, "https://cdn.example.com/vod/manifest.mpd",
+        )
+        assertTrue(narrowed.contains("v1.mp4"))
+        assertFalse(narrowed.contains("v2.mp4"))
+        assertTrue(narrowed.contains("a1.mp4"))
+        assertTrue(
+            narrowed.contains("<BaseURL>https://cdn.example.com/vod/</BaseURL>"),
+        )
+        // No match: original text, export as offered.
+        assertEquals(
+            mpd,
+            filterDashManifest(mpd, 999L, "https://cdn.example.com/vod/manifest.mpd"),
+        )
+        assertEquals(
+            mpd,
+            filterDashManifest(mpd, 0L, "https://cdn.example.com/vod/manifest.mpd"),
+        )
+    }
+
+    @Test
     fun inventoryDeltaPages() {
         val pages = BROWSER_SETTINGS_INVENTORY.toMap()
         assertEquals(
