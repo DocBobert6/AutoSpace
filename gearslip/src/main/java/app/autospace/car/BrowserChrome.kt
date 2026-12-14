@@ -462,6 +462,11 @@ internal fun BrowserSettingsMenu(
     onEditSearchEngine: () -> Unit,
     // r85: opens the driver's own blocking-rule editor.
     onEditBlockRules: () -> Unit,
+    // r231: fullscreen takeover, global + per-site opt-out.
+    fullscreenTakeoverOn: Boolean = true,
+    onFullscreenTakeover: (Boolean) -> Unit = {},
+    siteTakeoverOff: Boolean = false,
+    onSiteTakeoverOff: (Boolean) -> Unit = {},
 ) {
     // r85: captured once for the Update-now button below, which
     // runs outside composition and cannot call LocalContext.
@@ -708,6 +713,27 @@ internal fun BrowserSettingsMenu(
                     MenuRow("Allow third-party cookies for this site", siteCookieExcepted) { onSiteCookieExcepted(!siteCookieExcepted) }
                     Text(
                         "Lets $currentHost use third-party cookies even while they are blocked everywhere else — the fix for embedded logins that need one.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                MenuSection("Video")
+                MenuRow("Fullscreen video in AutoSpace player", fullscreenTakeoverOn) {
+                    onFullscreenTakeover(!fullscreenTakeoverOn)
+                }
+                Text(
+                    "A fullscreen page video with a direct playable address opens in the AutoSpace player, " +
+                        "at the same position; closing the player returns to the page. Streams that cannot " +
+                        "leave the page stay fullscreen in the page, fitted to the picture.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (currentHost.isNotBlank() && !isPrivateTab) {
+                    MenuRow("Fullscreen takeover for this site", !siteTakeoverOff) {
+                        onSiteTakeoverOff(!siteTakeoverOff)
+                    }
+                    Text(
+                        "Turning this off keeps $currentHost fullscreen video in the page.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

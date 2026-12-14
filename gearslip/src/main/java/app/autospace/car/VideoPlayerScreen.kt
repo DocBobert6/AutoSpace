@@ -230,6 +230,13 @@ fun VideoPlayerScreen(urls: List<String>, titles: List<String?>, startIndex: Int
     val switchMs = remember(urls, startIndex) {
         urls.getOrNull(startIndex.coerceIn(0, (urls.size - 1).coerceAtLeast(0)))?.let { VideoPositionSync.consumeSwitch(it) }
     }
+    // r231: a browser handoff/takeover also carries rate + volume.
+    val switchRateVolume = remember(urls, startIndex) {
+        urls.getOrNull(startIndex.coerceIn(0, (urls.size - 1).coerceAtLeast(0)))
+            ?.let { VideoPositionSync.consumeSwitchRateVolume(it) }
+            ?: (null to null)
+    }
+    var suppressTakeoverRestore by remember { mutableStateOf(false) }
     val liveMs = remember(urls, startIndex) {
         if (switchMs != null) null
         else urls.getOrNull(startIndex.coerceIn(0, (urls.size - 1).coerceAtLeast(0)))?.let { VideoPositionSync.livePositionFor(it) }
@@ -291,7 +298,9 @@ fun VideoPlayerScreen(urls: List<String>, titles: List<String?>, startIndex: Int
     // Speed (persisted) and skip interval (persisted; default 10, Notscape's).
     val persistedSpeed by CarSettings.playerSpeed.collectAsState()
     val persistedSkipSec by CarSettings.playerSkipSec.collectAsState()
-    var speed by remember { mutableFloatStateOf(persistedSpeed) }
+    var speed by remember {
+        mutableFloatStateOf(switchRateVolume.first ?: persistedSpeed)
+    }
     var skipSec by remember { mutableIntStateOf(persistedSkipSec) }
     var sleepMinutes by remember { mutableIntStateOf(0) }
     var gestureLabel by remember { mutableStateOf("") }
@@ -348,6 +357,7 @@ fun VideoPlayerScreen(urls: List<String>, titles: List<String?>, startIndex: Int
                     true,
                 )
                 setPlaybackSpeed(speed)
+                switchRateVolume.second?.let { volume = it }
                 setMediaItems(buildItems(), currentIndex, initialSeekMs)
                 prepare()
                 // A pending resume prompt holds playback until the user
@@ -511,6 +521,9 @@ fun VideoPlayerScreen(urls: List<String>, titles: List<String?>, startIndex: Int
         }
     }
     DisposableEffect(player) {
+        // r231: a fresh player (first open or post-retry) restores
+        // the takeover page video when it leaves.
+        suppressTakeoverRestore = false
         player.addListener(listener)
         // Hardware NEXT/PREVIOUS while this screen is up: seek the video by the
         // live skip-seconds setting, never skip a music track (see CarKeys.videoSeekHandler).
@@ -543,6 +556,24 @@ fun VideoPlayerScreen(urls: List<String>, titles: List<String?>, startIndex: Int
             true
         }
         onDispose {
+            // r231: leaving a takeover player restores the page
+            // video at this position, unhides and resumes it, and
+            // exits page fullscreen. A retry recreates the player
+            // without leaving, so it suppresses the restore.
+            if (!suppressTakeoverRestore) {
+                BrowserTakeoverState.url?.let { takeoverUrl ->
+                    val currentUrl = urls.getOrNull(player.currentMediaItemIndex)
+                    val restoreMs = if (currentUrl == takeoverUrl) {
+                        player.currentPosition.coerceAtLeast(0L)
+                    } else {
+                        VideoPositionSync.livePositionFor(takeoverUrl) ?: 0L
+                    }
+                    GeckoBrowser.restoreTakeover(
+                        takeoverUrl, restoreMs,
+                        player.playbackParameters.speed, player.volume,
+                    )
+                }
+            }
             // Leaving the player saves the position first (r22), while the
             // player still reports one — after release it reports nothing.
             // After a Stop press the position already reads 0, so this is
@@ -981,7 +1012,11 @@ fun VideoPlayerScreen(urls: List<String>, titles: List<String?>, startIndex: Int
                 )
                 Spacer(Modifier.height(16.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    androidx.compose.material3.Button(onClick = { error = null; retryKey++ }) { Text("Retry") }
+                    androidx.compose.material3.Button(onClick = {
+                        suppressTakeoverRestore = true
+                        error = null
+                        retryKey++
+                    }) { Text("Retry") }
                     androidx.compose.material3.OutlinedButton(onClick = onClose) { Text("Close") }
                 }
             }
@@ -1218,7 +1253,10 @@ fun VideoPlayerScreen(urls: List<String>, titles: List<String?>, startIndex: Int
                         { saveCurrentPosition(); player.stop(); onClose },
                         size = 56.dp, iconSize = 28.dp,
                     )
-                    PlayerIconButton(
+                    // r231: no minimize during a fullscreen takeover:
+                    // closing the player is what restores the page
+                    // video, and a mini card would double the audio.
+                    if (!BrowserTakeoverState.active) PlayerIconButton(
                         Icons.Filled.PictureInPictureAlt, "Minimize to mini card",
                         // r118: the reverse of the mini card's expand,
                         // position-preserving. Pause FIRST, so the mini
@@ -1569,6 +1607,10 @@ fun VideoPlayerScreen(urls: List<String>, titles: List<String?>, startIndex: Int
                     Spacer(Modifier.height(10.dp))
                     scrubberRow()
                 }
+            }
+            // r231: navigation over fullscreen video; tap opens maps.
+            if (!listenMode) {
+                NavVideoCard(onOpenMaps = { navigator.home() })
             }
             // r195 G5: the lock cover (Mariner P-m20). It swallows every
             // gesture except the unlock button itself. It lives inside

@@ -16,6 +16,12 @@ object Changelog {
 
     val releases = listOf(
         Release(
+            190, "0.5.0-beta.22",
+            listOf(
+                "The browser keyboard now opens reliably: password boxes (typed masked, never shown), date and time fields, fields inside embedded frames, and custom search boxes all bring it up, and tapping a field again after dismissing the keyboard reopens it. Video handed to the player pauses in the page and starts where it left off. Fullscreen page video with a direct playable address opens in the AutoSpace player and returns to the page where you stopped; other fullscreen video fits the picture with its controls on the picture. While navigation is running, a small navigation card floats over fullscreen video — drag it while parked, tap it to open maps.",
+            ),
+        ),
+        Release(
             189, "0.5.0-beta.21",
             listOf(
                 "Browser follow-up on the new Gecko engine: the video pop-up button honors per-site opt-outs, filter lists re-apply the moment they finish updating, session-only cookies and DOM-storage-off apply when you leave the browser, library save-a-copy and video import use the real file picker, and media handed to the player carries its cookies.",

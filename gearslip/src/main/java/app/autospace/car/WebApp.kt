@@ -98,6 +98,43 @@ private fun FullscreenExitPill(onExit: () -> Unit) {
     }
 }
 
+/** r231: the car keyboard for a page field. Password fields edit a
+ *  masked local entry (the page value is never reported to the
+ *  app); date/time family fields show their format hint. Extracted
+ *  file-level for the WebApp method ceiling. */
+@Composable
+private fun PageFieldKeyboard(
+    field: BrowserFieldState,
+    onTextChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Column {
+        val hint = when {
+            field.masked -> "Password: " + "\u2022".repeat(field.value.length)
+            else -> fieldFormatHint(field.kind)
+        }
+        if (hint != null) {
+            Text(
+                hint,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        CarKeyboard(
+            text = field.value,
+            onTextChange = onTextChange,
+            onSubmit = onSubmit,
+            onDismiss = onDismiss,
+            masked = field.masked,
+            urlMode = field.masked || fieldFormatHint(field.kind) != null,
+        )
+    }
+}
+
 @Composable
 fun WebApp(content: String) {
     val navigator = LocalCarNavigator.current
@@ -134,7 +171,9 @@ fun WebApp(content: String) {
             }
         } else Triple(emptyList<SavedPage>(), 0, false)
     }
-    var activeTabId by remember { mutableStateOf(-1) }
+    // r231: returning from a fullscreen takeover keeps the tabs
+    // (see the dispose guard), so reopen on the tab that was active.
+    var activeTabId by remember { mutableStateOf(GeckoBrowser.activeTabId) }
     LaunchedEffect(Unit) {
         if (GeckoBrowser.tabs.isEmpty()) {
             val restored = launchSession.first
@@ -156,7 +195,7 @@ fun WebApp(content: String) {
                 activeTabId = tab.id
                 GeckoBrowser.load(tab, startUrl)
             }
-        } else if (activeTabId < 0) {
+        } else if (GeckoBrowser.tabs.none { it.id == activeTabId }) {
             activeTabId = GeckoBrowser.tabs.first().id
         }
         GeckoBrowser.tabs.firstOrNull { it.id == activeTabId }
@@ -180,7 +219,7 @@ fun WebApp(content: String) {
 
     var addressEditing by remember { mutableStateOf(false) }
     var addressText by remember { mutableStateOf("") }
-    var fieldText by remember { mutableStateOf<String?>(null) }
+    var fieldState by remember { mutableStateOf<BrowserFieldState?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
     var customizeOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
@@ -207,6 +246,8 @@ fun WebApp(content: String) {
     var refreshTick by remember { mutableStateOf(0) }
 
     fun switchTo(tab: GeckoBrowser.GeckoTab) {
+        // r231: the keyboard belongs to the tab being left.
+        fieldState = null
         activeTabId = tab.id
         GeckoBrowser.selectTab(tab)
         saveSessionNow()
@@ -248,7 +289,11 @@ fun WebApp(content: String) {
 
     fun handOffMedia(tab: GeckoBrowser.GeckoTab, item: FoundMedia, popOut: Boolean) {
         PlayerNet.referer = tab.url.value
-        CookieBridge.request(item.url) { cookie ->
+        // r231: pause the page video and carry its position, so the
+        // player starts where the page left off, no double audio.
+        GeckoBrowser.pausePageVideo(tab, item.url) { positionMs, rate, volume ->
+            VideoPositionSync.setSwitch(item.url, positionMs, rate, volume)
+            CookieBridge.request(item.url) { cookie ->
             PlayerNet.cookieOverride =
                 if (cookie != null) mapOf(item.url to cookie) else emptyMap()
             val urls = tab.foundMedia.map { it.url }
@@ -259,6 +304,7 @@ fun WebApp(content: String) {
                 navigator.home()
             } else {
                 navigator.videoPlayer(urls, titles, index, tab.isPrivate)
+            }
             }
         }
     }
@@ -332,8 +378,68 @@ fun WebApp(content: String) {
         GeckoBrowser.onTabClosedByEngine = { tab ->
             if (activeTabId == tab.id && tabs.isNotEmpty()) switchTo(tabs.first())
         }
-        GeckoBrowser.onFieldFocus = { _, value -> fieldText = value }
-        GeckoBrowser.onFieldBlur = { fieldText = null }
+        GeckoBrowser.onFieldFocus = { tab, state ->
+            if (fieldFocusApplies(activeTabId, tab.id)) {
+                val current = fieldState
+                // A re-tap on the field already being edited reopens
+                // with the local text kept (a password entry is
+                // local-only; a text field keeps what was typed if
+                // the page has not moved on).
+                fieldState = if (current != null && current.tabId == state.tabId &&
+                    current.token == state.token
+                ) {
+                    current
+                } else {
+                    state
+                }
+            }
+        }
+        GeckoBrowser.onFieldValue = { tab, token, value ->
+            val current = fieldState
+            if (fieldValueApplies(current, tab.id, token) && current != null) {
+                fieldState = current.copy(value = value)
+            }
+        }
+        GeckoBrowser.onFieldBlur = { tab, token ->
+            if (fieldBlurCloses(fieldState, tab.id, token)) fieldState = null
+        }
+        GeckoBrowser.onFullscreenVideo = { tab, report ->
+            val host = report.host.ifBlank { GeckoBrowser.hostOf(tab.url.value) }
+            val registered = tab.foundMedia.map { it.url }
+            // The media-net registry may hold the playable manifest
+            // for a blob/MSE element; take over on that URL then.
+            val url = when {
+                VideoUrl.isPlayableUrl(report.url) -> report.url
+                registered.size == 1 -> registered.first()
+                else -> report.url
+            }
+            val siteOff = !tab.isPrivate && host.isNotBlank() &&
+                BrowserStore.isFullscreenTakeoverOff(context, host)
+            if (fullscreenTakeoverApplies(
+                    BrowserStore.fullscreenTakeover(context), siteOff,
+                    url, report.drm, registered,
+                ) && !BrowserTakeoverState.active
+            ) {
+                PlayerNet.referer = tab.url.value
+                BrowserTakeoverState.begin(tab.id, url, report.rate, report.volume)
+                VideoPositionSync.setSwitch(
+                    url, report.positionMs, report.rate, report.volume,
+                )
+                GeckoBrowser.takeoverStart(tab, report.token)
+                CookieBridge.request(url) { cookie ->
+                    PlayerNet.cookieOverride =
+                        if (cookie != null) mapOf(url to cookie) else emptyMap()
+                    navigator.videoPlayer(
+                        listOf(url),
+                        listOf(report.title.ifBlank { tab.title.value }),
+                        0,
+                        tab.isPrivate,
+                    )
+                }
+            }
+            // Otherwise the page keeps fullscreen with picture-fit,
+            // silently: MSE/blob-no-manifest, DRM, or setting off.
+        }
         GeckoBrowser.onReaderResult = { _, article ->
             if (article == null) readerNote = "Reader could not extract this page"
             else readerArticle = article
@@ -352,9 +458,12 @@ fun WebApp(content: String) {
                 BrowserStore.SaveArticleResult.FAILED -> "Save failed"
             }
         }
-        GeckoBrowser.onVideoPopupTap = { tab, url, longPress ->
+        GeckoBrowser.onVideoPopupTap = { tab, url, longPress, positionMs, rate, volume ->
             if (url.isNotBlank()) {
                 PlayerNet.referer = tab.url.value
+                // r231: the probe already paused the page video;
+                // carry its position into the player or mini card.
+                VideoPositionSync.setSwitch(url, positionMs, rate, volume)
                 if (longPress) {
                     MiniVideoState.popOut(
                         listOf(url), listOf(tab.title.value), 0, tab.isPrivate,
@@ -370,24 +479,31 @@ fun WebApp(content: String) {
         onDispose {
             saveSessionNow()
             FilterLists.flushBlockedHistory(context)
-            if (BrowserStore.deleteOnExit(context)) {
-                GeckoBrowser.clearData(deleteOnExitSelection())
-            } else {
-                // r230: session-only cookies and DOM-storage-off apply
-                // at the session boundary (GeckoView exposes no live
-                // toggle for either).
-                GeckoBrowser.clearData(
-                    ClearSelection(
-                        history = false,
-                        cookies = BrowserStore.sessionOnlyCookies(context),
-                        cache = false,
-                        siteData = !BrowserStore.domStorageEnabled(context),
-                        tabs = false,
+            // r231: a fullscreen takeover opens the player over this
+            // browser; the tab must stay alive so player exit can
+            // restore the page video. Leaving for real runs this
+            // dispose again with no takeover in flight.
+            val takeoverInFlight = BrowserTakeoverState.active
+            if (!takeoverInFlight) {
+                if (BrowserStore.deleteOnExit(context)) {
+                    GeckoBrowser.clearData(deleteOnExitSelection())
+                } else {
+                    // r230: session-only cookies and DOM-storage-off
+                    // apply at the session boundary (GeckoView
+                    // exposes no live toggle for either).
+                    GeckoBrowser.clearData(
+                        ClearSelection(
+                            history = false,
+                            cookies = BrowserStore.sessionOnlyCookies(context),
+                            cache = false,
+                            siteData = !BrowserStore.domStorageEnabled(context),
+                            tabs = false,
+                        )
                     )
-                )
+                }
+                GeckoBrowser.closeAllTabs()
+                BrowserImmersiveState.exit()
             }
-            GeckoBrowser.closeAllTabs()
-            BrowserImmersiveState.exit()
             GeckoBrowser.onNavigate = null
             GeckoBrowser.onDownload = null
             GeckoBrowser.onLongPress = null
@@ -398,6 +514,8 @@ fun WebApp(content: String) {
             GeckoBrowser.onTabClosedByEngine = null
             GeckoBrowser.onFieldFocus = null
             GeckoBrowser.onFieldBlur = null
+            GeckoBrowser.onFieldValue = null
+            GeckoBrowser.onFullscreenVideo = null
             GeckoBrowser.onReaderResult = null
             GeckoBrowser.onPageHtml = null
             GeckoBrowser.onVideoPopupTap = null
@@ -628,6 +746,9 @@ fun WebApp(content: String) {
                     runCatching { tab.session.exitFullScreen() }
                     tab.fullscreen.value = false
                 }
+                // r231: navigation stays visible over fullscreen
+                // video; tap opens maps (Home carries the map).
+                NavVideoCard(onOpenMaps = { navigator.home() })
             }
             if (immersive && !fullscreen) {
                 FullscreenExitPill { BrowserImmersiveState.exit() }
@@ -673,20 +794,21 @@ fun WebApp(content: String) {
                 )
             }
         }
-        if (fieldText != null && !addressEditing) {
-            CarKeyboard(
-                text = fieldText ?: "",
+        val pageField = fieldState
+        if (pageField != null && !addressEditing) {
+            PageFieldKeyboard(
+                field = pageField,
                 onTextChange = { value ->
-                    fieldText = value
-                    GeckoBrowser.setFieldValue(tab, value)
+                    fieldState = pageField.copy(value = value)
+                    GeckoBrowser.setFieldValue(tab, value, pageField.token)
                 },
                 onSubmit = {
-                    GeckoBrowser.submitField(tab)
-                    fieldText = null
+                    GeckoBrowser.submitField(tab, pageField.token)
+                    fieldState = null
                 },
                 onDismiss = {
-                    GeckoBrowser.blurField(tab)
-                    fieldText = null
+                    GeckoBrowser.blurField(tab, pageField.token)
+                    fieldState = null
                 },
             )
         }

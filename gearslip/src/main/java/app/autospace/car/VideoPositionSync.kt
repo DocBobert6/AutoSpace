@@ -41,6 +41,10 @@ object VideoPositionSync {
     private var livePositionMs: Long = 0L
     private var switchUrl: String? = null
     private var switchPositionMs: Long? = null
+    // r231: a browser handoff also carries the page video's rate and
+    // volume, consumed once with the switch position.
+    private var switchRate: Float? = null
+    private var switchVolume: Float? = null
 
     /** Live poll write from whichever player is alive. */
     fun update(url: String, positionMs: Long) {
@@ -58,9 +62,27 @@ object VideoPositionSync {
      * resume candidate, so the meaningful window does not apply.
      */
     fun setSwitch(url: String, positionMs: Long) {
+        setSwitch(url, positionMs, null, null)
+    }
+
+    /** r231: a browser handoff switch with the page rate/volume. */
+    fun setSwitch(url: String, positionMs: Long, rate: Float?, volume: Float?) {
         switchUrl = url
         switchPositionMs = positionMs.coerceAtLeast(0L)
+        switchRate = rate?.takeIf { it > 0f }
+        switchVolume = volume?.coerceIn(0f, 1f)
         update(url, positionMs)
+    }
+
+    /** r231: the pending switch rate for [url], consumed once. Call
+     *  before [consumeSwitch] clears the switch, or read both via
+     *  [consumeSwitchRateVolume] first. */
+    fun consumeSwitchRateVolume(url: String): Pair<Float?, Float?> {
+        if (url != switchUrl) return null to null
+        val out = switchRate to switchVolume
+        switchRate = null
+        switchVolume = null
+        return out
     }
 
     /**
@@ -104,6 +126,8 @@ object VideoPositionSync {
         if (switchUrl == url) {
             switchUrl = null
             switchPositionMs = null
+            switchRate = null
+            switchVolume = null
         }
     }
 
@@ -113,5 +137,49 @@ object VideoPositionSync {
         livePositionMs = 0L
         switchUrl = null
         switchPositionMs = null
+        switchRate = null
+        switchVolume = null
+    }
+}
+
+/**
+ * r231: one fullscreen takeover in flight. The probe paused and hid
+ * the page video and the AutoSpace player is on top; when the player
+ * leaves, [GeckoBrowser.restoreTakeover] puts the page video back at
+ * the player's position, unhides it, resumes it, and exits page
+ * fullscreen. In memory only, one at a time.
+ */
+object BrowserTakeoverState {
+    var tabId: Int = -1
+        private set
+    var url: String? = null
+        private set
+    var rate: Float? = null
+        private set
+    var volume: Float? = null
+        private set
+
+    val active: Boolean get() = url != null
+
+    fun begin(tabId: Int, url: String, rate: Float?, volume: Float?) {
+        this.tabId = tabId
+        this.url = url
+        this.rate = rate
+        this.volume = volume
+    }
+
+    /** Takes the pending takeover for [url], or null when none matches. */
+    fun consumeFor(url: String): Triple<Int, Float?, Float?>? {
+        if (this.url != url) return null
+        val out = Triple(tabId, rate, volume)
+        clear()
+        return out
+    }
+
+    fun clear() {
+        tabId = -1
+        url = null
+        rate = null
+        volume = null
     }
 }

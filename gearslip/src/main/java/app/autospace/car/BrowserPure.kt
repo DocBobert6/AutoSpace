@@ -227,3 +227,89 @@ internal fun httpsWarnNeeded(
  * so BrowserClient can use it too — the open-in-app fallback loads from
  * shouldOverrideUrlLoading.
  */
+
+
+// ---- r231: keyboard field identity, fullscreen takeover, nav card ----
+
+/** r231: a page field the car keyboard may edit. [kind] is the probe
+ *  classification: password, date, time, month, week, datetime-local,
+ *  or text. Password values never reach the app; [value] is the local
+ *  masked entry for those, the page value otherwise. */
+internal data class BrowserFieldState(
+    val tabId: Int,
+    val token: String,
+    val kind: String,
+    val value: String,
+) {
+    val masked: Boolean get() = kind == "password"
+}
+
+/** r231: focus/value reports open or update the keyboard only from
+ *  the active tab. A background tab never opens or closes it. */
+internal fun fieldFocusApplies(activeTabId: Int, eventTabId: Int): Boolean =
+    activeTabId >= 0 && activeTabId == eventTabId
+
+/** r231: a blur closes the keyboard only when it names the field the
+ *  keyboard is currently editing, in the same tab. A late blur from
+ *  the previous field cannot cancel a fresh focus. */
+internal fun fieldBlurCloses(current: BrowserFieldState?, tabId: Int, token: String): Boolean =
+    current != null && current.tabId == tabId && current.token == token
+
+/** r231: a page-side value report updates the keyboard only for the
+ *  current field, and never for a password (its value is never
+ *  reported, so a report naming one is ignored whole). */
+internal fun fieldValueApplies(current: BrowserFieldState?, tabId: Int, token: String): Boolean =
+    current != null && !current.masked && current.tabId == tabId && current.token == token
+
+/** r231: the format hint shown over the keyboard for date/time
+ *  family fields, null for ordinary text and password fields. */
+internal fun fieldFormatHint(kind: String): String? = when (kind) {
+    "date" -> "Date: YYYY-MM-DD"
+    "time" -> "Time: HH:MM"
+    "month" -> "Month: YYYY-MM"
+    "week" -> "Week: YYYY-Www"
+    "datetime-local" -> "Date and time: YYYY-MM-DDTHH:MM"
+    else -> null
+}
+
+/** r231: whether a fullscreen video is taken over by the AutoSpace
+ *  player. Direct playable URLs only: blob/MSE with no manifest and
+ *  DRM stay in the page (picture-fit only), silently. The global
+ *  setting defaults on; a per-site opt-out wins over it. A URL the
+ *  media finder already registered for the tab counts as playable
+ *  even when its path carries no media extension. */
+internal fun fullscreenTakeoverApplies(
+    globalOn: Boolean,
+    siteOff: Boolean,
+    url: String,
+    drm: Boolean,
+    registeredUrls: Collection<String>,
+): Boolean {
+    if (!globalOn || siteOff || drm) return false
+    if (url.isBlank() || url.startsWith("blob:") || url.startsWith("data:")) return false
+    return VideoUrl.isPlayableUrl(url) || url in registeredUrls
+}
+
+/** r231: the navigation card shows only while a route is running
+ *  and a video is fullscreen (player or Gecko takeover/fallback). */
+internal fun navCardVisible(navigating: Boolean, fullscreenVideo: Boolean): Boolean =
+    navigating && fullscreenVideo
+
+/** r231: nav-card drag is parked-only, the MiniVideo precedent. */
+internal fun navCardDragApplies(moving: Boolean): Boolean = !moving
+
+/** r231: clamp a session drag offset so the card stays on screen.
+ *  Offsets are dp from the default bottom-right anchor, so x only
+ *  moves left and y only moves up from the anchor corner. */
+internal fun clampNavCardOffset(
+    dxDp: Float,
+    dyDp: Float,
+    frameWidthDp: Float,
+    frameHeightDp: Float,
+    cardWidthDp: Float,
+    cardHeightDp: Float,
+): Pair<Float, Float> {
+    val maxLeft = (frameWidthDp - cardWidthDp - 24f).coerceAtLeast(0f)
+    val maxUp = (frameHeightDp - cardHeightDp - 24f).coerceAtLeast(0f)
+    return dxDp.coerceIn(-maxLeft, 0f) to dyDp.coerceIn(-maxUp, 0f)
+}

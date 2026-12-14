@@ -76,11 +76,31 @@ object GeckoBrowser {
     var onPopupBlocked: ((String) -> Unit)? = null
     var onExternalScheme: ((String) -> Unit)? = null
     var onHttpsWarn: ((GeckoTab, String) -> Unit)? = null
-    var onVideoPopupTap: ((GeckoTab, String, Boolean) -> Unit)? = null
+    var onVideoPopupTap: ((GeckoTab, String, Boolean, Long, Float?, Float?) -> Unit)? = null
     var onTabCreatedByEngine: ((GeckoTab) -> Unit)? = null
     var onTabClosedByEngine: ((GeckoTab) -> Unit)? = null
-    var onFieldFocus: ((GeckoTab, String) -> Unit)? = null
-    var onFieldBlur: (() -> Unit)? = null
+    var onFieldFocus: ((GeckoTab, BrowserFieldState) -> Unit)? = null
+    var onFieldBlur: ((GeckoTab, String) -> Unit)? = null
+    var onFieldValue: ((GeckoTab, String, String) -> Unit)? = null
+    var onFullscreenVideo: ((GeckoTab, FullscreenVideoReport) -> Unit)? = null
+
+    /** r231: a playing fullscreen page video, as the probe reports it. */
+    data class FullscreenVideoReport(
+        val token: String,
+        val url: String,
+        val drm: Boolean,
+        val positionMs: Long,
+        val rate: Float?,
+        val volume: Float?,
+        val host: String,
+        val title: String,
+    )
+
+    /** r231: the tab the shell is showing. Field and fullscreen
+     *  reports from any other tab never open the keyboard or take
+     *  over the player. Set by [selectTab]. */
+    var activeTabId: Int = -1
+        private set
     var onReaderResult: ((GeckoTab, Article?) -> Unit)? = null
     var onPageHtml: ((GeckoTab, String) -> Unit)? = null
 
@@ -140,7 +160,10 @@ object GeckoBrowser {
         var sessionStateJson: String? = null
         var lastNavigatedUrl: String? = null
         var loadStarted = false
-        var probePort: WebExtension.Port? = null
+        // r231: one port per frame (all_frames probe); port
+        // messages broadcast to every frame and each frame acts
+        // only on its own field/takeover token.
+        val probePorts = mutableListOf<WebExtension.Port>()
         val httpOnlyHosts = mutableSetOf<String>()
         val httpsSeenHosts = mutableSetOf<String>()
     }
@@ -224,6 +247,7 @@ object GeckoBrowser {
     }
 
     fun selectTab(tab: GeckoTab) {
+        activeTabId = tab.id
         tabs.forEach { other ->
             if (other !== tab && other.session.isOpen) {
                 runCatching { other.session.setActive(false) }
@@ -239,8 +263,8 @@ object GeckoBrowser {
 
     fun closeTab(tab: GeckoTab) {
         tabs.remove(tab)
-        runCatching { tab.probePort?.disconnect() }
-        tab.probePort = null
+        tab.probePorts.forEach { runCatching { it.disconnect() } }
+        tab.probePorts.clear()
         runCatching { tab.session.close() }
         if (tab.isPrivate && tabs.none { it.isPrivate }) wipePrivateData()
     }
@@ -250,7 +274,8 @@ object GeckoBrowser {
     fun closeAllTabs() {
         val hadPrivate = tabs.any { it.isPrivate }
         tabs.toList().forEach { tab ->
-            runCatching { tab.probePort?.disconnect() }
+            tab.probePorts.forEach { runCatching { it.disconnect() } }
+            tab.probePorts.clear()
             runCatching { tab.session.close() }
         }
         tabs.clear()
@@ -364,20 +389,74 @@ object GeckoBrowser {
     fun requestPageHtml(tab: GeckoTab) =
         postToTab(tab, JSONObject().put("type", "page-html-request"))
 
-    fun setFieldValue(tab: GeckoTab, value: String) =
+    fun setFieldValue(tab: GeckoTab, value: String, token: String) =
         postToTab(tab, JSONObject().apply {
             put("type", "set-field")
             put("value", value)
+            put("token", token)
         })
 
-    fun submitField(tab: GeckoTab) =
-        postToTab(tab, JSONObject().put("type", "submit-field"))
+    fun submitField(tab: GeckoTab, token: String) =
+        postToTab(tab, JSONObject().apply {
+            put("type", "submit-field")
+            put("token", token)
+        })
 
-    fun blurField(tab: GeckoTab) =
-        postToTab(tab, JSONObject().put("type", "blur-field"))
+    fun blurField(tab: GeckoTab, token: String) =
+        postToTab(tab, JSONObject().apply {
+            put("type", "blur-field")
+            put("token", token)
+        })
+
+    private val pendingVideoPauses =
+        mutableMapOf<String, (Long, Float?, Float?) -> Unit>()
+
+    /** r231: pause the page video playing [url] and report its
+     *  position/rate/volume for a handoff. Answers once, with a
+     *  zero position when no frame replies promptly, so a handoff
+     *  never waits on a dead page. */
+    fun pausePageVideo(
+        tab: GeckoTab,
+        url: String,
+        onResult: (Long, Float?, Float?) -> Unit,
+    ) {
+        pendingVideoPauses[url] = onResult
+        postToTab(tab, JSONObject().apply {
+            put("type", "pause-video")
+            put("url", url)
+        })
+        mainHandler.postDelayed({
+            pendingVideoPauses.remove(url)?.invoke(0L, null, null)
+        }, 700)
+    }
+
+    /** r231: the page video pauses and hides; the player takes over. */
+    fun takeoverStart(tab: GeckoTab, token: String) =
+        postToTab(tab, JSONObject().apply {
+            put("type", "takeover-start")
+            put("token", token)
+        })
+
+    /** r231: player exit — restore the page video at [positionMs],
+     *  unhide, resume, and exit page fullscreen. No-op when no
+     *  takeover is in flight for [url]. */
+    fun restoreTakeover(url: String, positionMs: Long, rate: Float?, volume: Float?) {
+        val pending = BrowserTakeoverState.consumeFor(url) ?: return
+        val tab = tabs.firstOrNull { it.id == pending.first } ?: return
+        postToTab(tab, JSONObject().apply {
+            put("type", "takeover-restore")
+            put("positionMs", positionMs)
+            if (rate != null) put("rate", rate.toDouble())
+            if (volume != null) put("volume", volume.toDouble())
+        })
+        runCatching { tab.session.exitFullScreen() }
+        tab.fullscreen.value = false
+    }
 
     private fun postToTab(tab: GeckoTab, message: JSONObject) {
-        runCatching { tab.probePort?.postMessage(message) }
+        tab.probePorts.toList().forEach { port ->
+            runCatching { port.postMessage(message) }
+        }
     }
 
     fun hostOf(url: String): String =
@@ -950,7 +1029,7 @@ object GeckoBrowser {
     private val probePortDelegate = object : WebExtension.PortDelegate {
         override fun onPortMessage(message: Any, port: WebExtension.Port) = Unit
         override fun onDisconnect(port: WebExtension.Port) {
-            tabs.forEach { if (it.probePort === port) it.probePort = null }
+            tabs.forEach { it.probePorts.remove(port) }
         }
     }
 
@@ -1018,19 +1097,50 @@ object GeckoBrowser {
                         } as Any
                     )
                 }
-                "video-popup-tap" -> {
+                "video-popup-tap", "video-popup-longpress" -> {
                     tab?.let {
+                        val longPress = message.optString("type") == "video-popup-longpress"
+                        val url = message.optString("url")
+                        val positionMs = message.optLong("positionMs", 0L)
+                        val rate = message.optDouble("rate", 1.0).toFloat()
+                        val volume = message.optDouble("volume", 1.0).toFloat()
                         mainHandler.post {
-                            onVideoPopupTap?.invoke(it, message.optString("url"), false)
+                            onVideoPopupTap?.invoke(
+                                it, url, longPress, positionMs, rate, volume,
+                            )
                         }
                     }
                     null
                 }
-                "video-popup-longpress" -> {
-                    tab?.let {
+                "video-paused" -> {
+                    val url = message.optString("url")
+                    val positionMs = message.optLong("positionMs", 0L)
+                    val rate = message.optDouble("rate", 1.0).toFloat()
+                    val volume = message.optDouble("volume", 1.0).toFloat()
+                    // Only the frame holding the video answers;
+                    // other frames report not-found and the
+                    // timeout covers a video no frame holds.
+                    if (message.optBoolean("found", false)) {
                         mainHandler.post {
-                            onVideoPopupTap?.invoke(it, message.optString("url"), true)
+                            pendingVideoPauses.remove(url)?.invoke(positionMs, rate, volume)
                         }
+                    }
+                    null
+                }
+                "fullscreen-video" -> {
+                    // Background tabs never take over the player.
+                    if (tab != null && fieldFocusApplies(activeTabId, tab.id)) {
+                        val report = FullscreenVideoReport(
+                            token = message.optString("token"),
+                            url = message.optString("url"),
+                            drm = message.optBoolean("drm", false),
+                            positionMs = message.optLong("positionMs", 0L),
+                            rate = message.optDouble("rate", 1.0).toFloat(),
+                            volume = message.optDouble("volume", 1.0).toFloat(),
+                            host = message.optString("host").lowercase(),
+                            title = message.optString("title"),
+                        )
+                        mainHandler.post { onFullscreenVideo?.invoke(tab, report) }
                     }
                     null
                 }
@@ -1045,15 +1155,35 @@ object GeckoBrowser {
                     null
                 }
                 "field-focus" -> {
-                    tab?.let {
-                        mainHandler.post {
-                            onFieldFocus?.invoke(it, message.optString("value"))
-                        }
+                    // Background-tab focus never opens the keyboard.
+                    if (tab != null && fieldFocusApplies(activeTabId, tab.id)) {
+                        val kind = message.optString("kind", "text")
+                        val state = BrowserFieldState(
+                            tabId = tab.id,
+                            token = message.optString("token"),
+                            kind = kind,
+                            // A password value is never reported; the
+                            // local masked entry starts empty whatever
+                            // a page claims to send.
+                            value = if (kind == "password") "" else message.optString("value"),
+                        )
+                        mainHandler.post { onFieldFocus?.invoke(tab, state) }
+                    }
+                    null
+                }
+                "field-value" -> {
+                    if (tab != null && fieldFocusApplies(activeTabId, tab.id)) {
+                        val token = message.optString("token")
+                        val value = message.optString("value")
+                        mainHandler.post { onFieldValue?.invoke(tab, token, value) }
                     }
                     null
                 }
                 "field-blur" -> {
-                    mainHandler.post { onFieldBlur?.invoke() }
+                    if (tab != null) {
+                        val token = message.optString("token")
+                        mainHandler.post { onFieldBlur?.invoke(tab, token) }
+                    }
                     null
                 }
                 "reader-result" -> {
@@ -1111,7 +1241,7 @@ object GeckoBrowser {
             port.setDelegate(probePortDelegate)
             val tab = tabs.firstOrNull { it.session === session }
             if (tab != null) {
-                tab.probePort = port
+                if (port !in tab.probePorts) tab.probePorts += port
                 pushZoom(tab)
             }
         }

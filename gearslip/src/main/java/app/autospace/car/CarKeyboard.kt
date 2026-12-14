@@ -207,6 +207,11 @@ fun CarKeyboard(
     // and keeps both auto-cap and double-space-period. Default false, so
     // every existing call site stays prose unless it opts in.
     urlMode: Boolean = false,
+    // r231: a password field's masked local entry. The text is
+    // never learned, suggested, copied, dictated, glide-typed, or
+    // shared with the phone keyboard, and the strip tools that
+    // would expose it are not drawn.
+    masked: Boolean = false,
 ) {
     var symbols by remember { mutableStateOf(false) }
     var shifted by remember { mutableStateOf(false) }
@@ -237,7 +242,7 @@ fun CarKeyboard(
     // recompute on every text change, so this is fresh by construction —
     // never closed over by a pointerInput block). Letters mode only, prose
     // fields only; URL fields never auto-format.
-    val autoCap = !urlMode && !symbols && !capSuppressed && AutoFormat.shouldCapitalize(text)
+    val autoCap = !urlMode && !masked && !symbols && !capSuppressed && AutoFormat.shouldCapitalize(text)
     // r154: mic dictation state. [dictationRun] is the generation guard:
     // every stop bumps it, so a late onResult/onError from a stopped
     // dictate can never insert or clear state belonging to a newer one
@@ -315,11 +320,19 @@ fun CarKeyboard(
         lastPartial = ""
         if (heard.isNotBlank()) insertDictation(heard)
     }
+    // r231: a masked entry is never shared with the phone keyboard.
     val phoneField = remember {
-        PhoneTyping.open(text, { latestChange(it) }, { latestSubmit() }, onDismiss?.let { { latestDismiss?.invoke() } })
+        if (masked) -1 else PhoneTyping.open(
+            text, { latestChange(it) }, { latestSubmit() },
+            onDismiss?.let { { latestDismiss?.invoke() } },
+        )
     }
-    DisposableEffect(phoneField) { onDispose { PhoneTyping.close(phoneField) } }
-    LaunchedEffect(text) { PhoneTyping.carText(phoneField, text) }
+    DisposableEffect(phoneField) {
+        onDispose { if (phoneField >= 0) PhoneTyping.close(phoneField) }
+    }
+    LaunchedEffect(text) {
+        if (phoneField >= 0) PhoneTyping.carText(phoneField, text)
+    }
 
     val rows = if (symbols) SYMBOL_ROWS else LETTER_ROWS
     val keyHeight = keyHeight(LocalConfiguration.current.screenHeightDp)
@@ -350,7 +363,7 @@ fun CarKeyboard(
     }
     var prevText by remember { mutableStateOf(text) }
     LaunchedEffect(text) {
-        KeyboardSuggestions.completedWord(prevText, text)?.let { word ->
+        if (!masked) KeyboardSuggestions.completedWord(prevText, text)?.let { word ->
             if (KeyboardSuggestions.learnWord(context, word)) {
                 learned = KeyboardSuggestions.learnedEntries(context)
             }
@@ -366,7 +379,8 @@ fun CarKeyboard(
     }
     // Submit usually ends a word with no boundary character, so learn it here.
     val submitWithLearn = {
-        KeyboardSuggestions.currentWord(text).takeIf { it.length >= 2 }?.let { word ->
+        if (!masked) KeyboardSuggestions.currentWord(text)
+            .takeIf { it.length >= 2 }?.let { word ->
             if (KeyboardSuggestions.learnWord(context, word.lowercase())) {
                 learned = KeyboardSuggestions.learnedEntries(context)
             }
@@ -396,7 +410,7 @@ fun CarKeyboard(
     // slot) and the low-confidence lift candidates after one, until the next
     // text change returns it to normal prefix candidates.
     val suggestions = when {
-        !stripEnabled || showKeyboardSettings -> emptyList()
+        masked || !stripEnabled || showKeyboardSettings -> emptyList()
         glideRank.isNotEmpty() -> GlideMatcher.centreBest(glideRank.take(GlideMatcher.MAX_CANDIDATES).map { it.word })
         glideOverride != null -> GlideMatcher.centreBest(glideOverride!!)
         else -> KeyboardSuggestions.candidates(word, learned, wordlist)
@@ -475,6 +489,7 @@ fun CarKeyboard(
                             onTextChange(KeyboardSuggestions.pasteResult(text, clip))
                         },
                         onSettings = { showKeyboardSettings = !showKeyboardSettings },
+                        masked = masked,
                     )
                 } else {
                     MinimalStripRow(
@@ -487,6 +502,7 @@ fun CarKeyboard(
                         onMicCancel = cancelDictation,
                         onMicFinish = finishDictation,
                         onSettings = { showKeyboardSettings = !showKeyboardSettings },
+                        masked = masked,
                     )
                 }
                 if (showKeyboardSettings) {
@@ -534,7 +550,7 @@ fun CarKeyboard(
                                 },
                                 onShortcut = hint?.let { { keyInsert.append(it) } },
                                 glideState = glideState,
-                                glideEnabled = glideEnabled && !symbols,
+                                glideEnabled = glideEnabled && !masked && !symbols,
                                 onGlideLift = onGlideLift,
                             )
                         }
@@ -1481,6 +1497,7 @@ private fun SuggestionStripRow(
     dictating: Boolean,
     onMicCancel: () -> Unit,
     onMicFinish: () -> Unit,
+    masked: Boolean = false,
 ) {
     Row(
         Modifier.fillMaxWidth().height(44.dp),
@@ -1525,7 +1542,9 @@ private fun SuggestionStripRow(
                 }
             }
         }
-        if (dictating) {
+        if (masked) {
+            // r231: no copy, paste, or dictation for a password.
+        } else if (dictating) {
             StripToolButton(onMic, "Stop dictation") { Icon(Icons.Filled.Mic, contentDescription = null) }
             StripToolButton(onMicCancel, "Cancel dictation") { Icon(Icons.Filled.Close, contentDescription = null) }
             StripToolButton(onMicFinish, "Finish dictation") { Icon(Icons.Filled.Check, contentDescription = null) }
@@ -1552,6 +1571,7 @@ private fun MinimalStripRow(
     onMicCancel: () -> Unit,
     onMicFinish: () -> Unit,
     onSettings: () -> Unit,
+    masked: Boolean = false,
 ) {
     Row(
         Modifier.fillMaxWidth().height(44.dp),
@@ -1566,7 +1586,9 @@ private fun MinimalStripRow(
         // r154: the mic lives here too when the strip is off (same
         // toolbar row, not the bottom-row dismiss slot — one row for
         // the mic in both strip states, so it never moves).
-        if (dictating) {
+        if (masked) {
+            // r231: no dictation for a password.
+        } else if (dictating) {
             StripToolButton(onMic, "Stop dictation") { Icon(Icons.Filled.Mic, contentDescription = null) }
             StripToolButton(onMicCancel, "Cancel dictation") { Icon(Icons.Filled.Close, contentDescription = null) }
             StripToolButton(onMicFinish, "Finish dictation") { Icon(Icons.Filled.Check, contentDescription = null) }

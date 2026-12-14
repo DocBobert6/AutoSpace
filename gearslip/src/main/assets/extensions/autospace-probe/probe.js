@@ -37,6 +37,49 @@
 (function () {
   "use strict";
 
+  var IS_TOP_FRAME = true;
+  try { IS_TOP_FRAME = window.top === window; } catch (e) { IS_TOP_FRAME = true; }
+  // r231: every frame runs the probe (all_frames), so each frame
+  // instance names itself; field tokens carry this id and the app
+  // broadcasts port messages to every frame of a tab, with each
+  // frame acting only on its own token.
+  var FRAME_ID = "f" + Math.random().toString(36).slice(2, 10);
+
+  /* r231 pure helpers, extractable for the node harness. */
+  // __PURE_BEGIN__
+  var TEXT_INPUT_TYPES = ["text", "search", "url", "email", "tel", "number", ""];
+  var DATE_INPUT_TYPES = ["date", "time", "month", "week", "datetime-local"];
+  function classifyField(tagName, type, role, contentEditable, disabled, readOnly) {
+    if (disabled || readOnly) return null;
+    var tag = String(tagName || "").toUpperCase();
+    var t = String(type || "").toLowerCase();
+    var r = String(role || "").toLowerCase();
+    if (tag === "TEXTAREA") return "text";
+    if (contentEditable) return "text";
+    if (tag === "INPUT") {
+      if (t === "password") return "password";
+      if (DATE_INPUT_TYPES.indexOf(t) >= 0) return t;
+      if (TEXT_INPUT_TYPES.indexOf(t) >= 0) return "text";
+      return null;
+    }
+    if (r === "textbox" || r === "searchbox") return "text";
+    return null;
+  }
+  function pictureFitRect(boxW, boxH, videoW, videoH) {
+    if (!(boxW > 0) || !(boxH > 0) || !(videoW > 0) || !(videoH > 0)) return null;
+    var scale = Math.min(boxW / videoW, boxH / videoH);
+    var w = Math.round(videoW * scale);
+    var h = Math.round(videoH * scale);
+    return { width: w, height: h, left: Math.round((boxW - w) / 2), top: Math.round((boxH - h) / 2) };
+  }
+  function takeoverSrcKind(src, hasMediaKeys) {
+    var s = String(src || "");
+    if (!s || s.indexOf("blob:") === 0 || s.indexOf("data:") === 0) return "in-page";
+    if (hasMediaKeys) return "in-page";
+    return "direct";
+  }
+  // __PURE_END__
+
   var MEDIA_RE = /\.(m3u8|mpd|mp4|webm|m4s|mp3|aac|ogg|oga|wav|ts)(\?|#|$)/i;
   var DRM_RE = /drm|shaka|bitmovin|castlabs|widevine|eme/i;
 
@@ -176,7 +219,7 @@
         // Integration (Phase 3): runMediaScan() posts
         // {"type":"media-scan"} — re-run the DOM scan now and
         // re-report via media-probe.
-        if (msg && msg.type === "media-scan") report("scan");
+        if (msg && msg.type === "media-scan" && IS_TOP_FRAME) report("scan");
         // Batch 2: scroll restore for a URL-only relaunch
         // restore (pre-alpha.6 saves). The port connects after
         // load, so one scroll lands; the delayed retry covers
@@ -194,13 +237,14 @@
         // page's HTML over the port; the script answers with
         // a native message (outerHTML, capped at 2 MB — a
         // larger page saves truncated, with a marker).
-        if (msg && msg.type === "set-field") setFieldValue(String(msg.value || ""));
-        if (msg && msg.type === "submit-field") submitField();
-        if (msg && msg.type === "blur-field") {
-          try { if (document.activeElement) document.activeElement.blur(); } catch (e) {}
-        }
-        if (msg && msg.type === "reader-request") sendReader();
-        if (msg && msg.type === "page-html-request") {
+        if (msg && msg.type === "set-field") setFieldValue(String(msg.value || ""), msg.token);
+        if (msg && msg.type === "submit-field") submitField(msg.token);
+        if (msg && msg.type === "blur-field") blurField(msg.token);
+        if (msg && msg.type === "pause-video") pausePageVideo(String(msg.url || ""));
+        if (msg && msg.type === "takeover-start") takeoverStart(msg.token);
+        if (msg && msg.type === "takeover-restore") takeoverRestore(msg);
+        if (msg && msg.type === "reader-request" && IS_TOP_FRAME) sendReader();
+        if (msg && msg.type === "page-html-request" && IS_TOP_FRAME) {
           try {
             var html = document.documentElement.outerHTML || "";
             var truncated = false;
@@ -442,6 +486,7 @@
   }
 
   function report(phase) {
+    if (!IS_TOP_FRAME) return;
     var payload = {
       type: "media-probe",
       phase: phase,
@@ -488,17 +533,33 @@
       } catch (e) { /* native bridge not ready */ }
       var btn = null;
       var curUrl = null;
+      var curVideo = null;
       var longPressTimer = null;
       var lastLongPressAt = 0;
+      // r231 handoff: pause the page video first and carry its
+      // position, rate and volume, so the AutoSpace player starts
+      // where the page left off with no double audio, no restart.
+      function handoffPayload(type, url, video) {
+        var payload = { type: type, url: url, positionMs: 0, rate: 1, volume: 1 };
+        try {
+          if (video) {
+            payload.positionMs = Math.round((video.currentTime || 0) * 1000);
+            payload.rate = video.playbackRate || 1;
+            payload.volume = video.muted ? 0 : (video.volume == null ? 1 : video.volume);
+            video.pause();
+          }
+        } catch (e) { /* the handoff still goes */ }
+        return payload;
+      }
       function sendTap(url) {
         try {
-          browser.runtime.sendNativeMessage("autospace", { type: "video-popup-tap", url: url });
+          browser.runtime.sendNativeMessage("autospace", handoffPayload("video-popup-tap", url, curVideo));
         } catch (e) { /* native bridge not ready */ }
       }
-      function sendLongPress(url) {
+      function sendLongPress(url, video) {
         lastLongPressAt = Date.now();
         try {
-          browser.runtime.sendNativeMessage("autospace", { type: "video-popup-longpress", url: url });
+          browser.runtime.sendNativeMessage("autospace", handoffPayload("video-popup-longpress", url, video || curVideo));
         } catch (e) { /* native bridge not ready */ }
       }
       function pick() {
@@ -523,7 +584,7 @@
             if (r.bottom <= 0 || r.top >= window.innerHeight ||
                 r.right <= 0 || r.left >= window.innerWidth) continue;
             var area = r.width * r.height;
-            if (area > bestArea) { bestArea = area; best = { r: r, src: src }; }
+            if (area > bestArea) { bestArea = area; best = { r: r, src: src, video: v }; }
           } catch (e) { /* one bad element must not kill the pick */ }
         }
         return best;
@@ -571,6 +632,7 @@
             document.documentElement.appendChild(btn);
           }
           curUrl = found.src;
+          curVideo = found.video || null;
           var top = Math.max(8, found.r.top + 8);
           var left = Math.min(window.innerWidth - 48, found.r.right - 48);
           btn.style.top = top + "px";
@@ -644,9 +706,10 @@
           if (!src) return;
           videoPressUrl = src;
           if (videoPressTimer) clearTimeout(videoPressTimer);
+          var pressVideo = e.target;
           videoPressTimer = setTimeout(function () {
             videoPressTimer = null;
-            if (videoPressUrl) sendLongPress(videoPressUrl);
+            if (videoPressUrl) sendLongPress(videoPressUrl, pressVideo);
             videoPressUrl = null;
           }, 500);
         } catch (err) { cancelVideoPress(); }
@@ -661,7 +724,7 @@
           if (!src) return;
           e.stopPropagation(); e.preventDefault();
           if (Date.now() - lastLongPressAt < 1000) return;
-          sendLongPress(src);
+          sendLongPress(src, e.target);
         } catch (err) { /* the page keeps its own menu */ }
       }, true);
       place();
@@ -677,46 +740,165 @@
   document.addEventListener("loadedmetadata", function () { report("loadedmetadata"); }, true);
   document.addEventListener("durationchange", function () { report("durationchange"); }, true);
 
-  /* r229 (AutoSpace): form focus for the car keyboard. The car
-   * UI lives on a virtual display with no phone IME, so a tapped
-   * text field reports its value to the app, the car keyboard
-   * edits it, and set-field writes it back with real input/change
-   * events. Password fields never report their value. */
+  /* r231 (AutoSpace): form focus for the car keyboard, reworked.
+   * The probe runs in every frame (all_frames), detects fields
+   * through shadow DOM via composedPath, and accepts password
+   * (value NEVER reported; the app edits a masked local entry and
+   * set-field writes it), the date/time family, role textbox /
+   * searchbox, contentEditable, and the existing text types.
+   * Pointerdown/click on a field re-reports focus even when it is
+   * already focused, so dismissing the keyboard and re-tapping the
+   * same field always reopens it. Every report carries a field
+   * token (frame id + per-element counter); the app closes the
+   * keyboard only on a blur naming its current field, and port
+   * messages act only in the frame owning the token. Page-side
+   * value changes report back (input/change plus a short poll for
+   * programmatic writes) so the keyboard never resurrects stale
+   * text; password values are excluded from every report. */
   var focusedField = null;
-  function isTextField(el) {
-    if (!el) return false;
-    if (el.tagName === "TEXTAREA") return true;
-    if (el.isContentEditable) return true;
-    if (el.tagName !== "INPUT") return false;
-    var t = String(el.type || "text").toLowerCase();
-    return ["text", "search", "url", "email", "tel", "number", ""].indexOf(t) >= 0;
+  var focusedToken = null;
+  var focusedKind = null;
+  var lastReportedValue = "";
+  var suppressValueReport = false;
+  var valuePollTimer = null;
+  var fieldTokens = (typeof WeakMap !== "undefined") ? new WeakMap() : null;
+  var fieldCounter = 0;
+  function tokenFor(el) {
+    if (fieldTokens) {
+      var existing = fieldTokens.get(el);
+      if (existing) return existing;
+      var made = FRAME_ID + ":" + (++fieldCounter);
+      fieldTokens.set(el, made);
+      return made;
+    }
+    if (!el.__autospaceFieldToken) {
+      el.__autospaceFieldToken = FRAME_ID + ":" + (++fieldCounter);
+    }
+    return el.__autospaceFieldToken;
   }
-  function fieldValue(el) {
-    if (!el) return "";
-    if (el.isContentEditable) return el.innerText || "";
-    return el.value || "";
-  }
-  function setFieldValue(value) {
-    var el = focusedField;
-    if (!el || !document.contains(el)) return;
+  function fieldKindOf(el) {
+    if (!el || el.nodeType !== 1) return null;
+    var role = "";
+    try { role = el.getAttribute ? (el.getAttribute("role") || "") : ""; } catch (e) {}
+    var editable = false;
     try {
+      editable = !!el.isContentEditable ||
+        el.contentEditable === "true" || el.contentEditable === "plaintext-only";
+    } catch (e) {}
+    return classifyField(
+      el.tagName, el.type, role, editable, !!el.disabled, !!el.readOnly
+    );
+  }
+  function isTextField(el) { return fieldKindOf(el) !== null; }
+  function findFieldInShadow(rootEl, depth) {
+    if (!rootEl || depth > 4) return null;
+    try {
+      var sr = rootEl.shadowRoot;
+      if (!sr) return null;
+      var nodes = sr.querySelectorAll("input, textarea, [contenteditable], [role=textbox], [role=searchbox]");
+      for (var i = 0; i < nodes.length; i++) {
+        if (isTextField(nodes[i])) return nodes[i];
+        var nested = findFieldInShadow(nodes[i], depth + 1);
+        if (nested) return nested;
+      }
+      var hosts = sr.querySelectorAll("*");
+      for (var j = 0; j < hosts.length; j++) {
+        var inner = findFieldInShadow(hosts[j], depth + 1);
+        if (inner) return inner;
+      }
+    } catch (e) { /* closed shadow root: composedPath is the route */ }
+    return null;
+  }
+  function fieldFromEvent(e) {
+    try {
+      if (e.composedPath) {
+        var path = e.composedPath();
+        for (var i = 0; i < path.length; i++) {
+          if (isTextField(path[i])) return path[i];
+        }
+      }
+    } catch (err) { /* fall through to target */ }
+    var target = e.target;
+    if (isTextField(target)) return target;
+    if (target && target.closest) {
+      try {
+        var near = target.closest(
+          "input, textarea, [contenteditable], [role=textbox], [role=searchbox]"
+        );
+        if (isTextField(near)) return near;
+      } catch (err) { /* selector unsupported */ }
+    }
+    return findFieldInShadow(target, 0);
+  }
+  function fieldValue(el, kind) {
+    if (!el || kind === "password") return "";
+    try {
+      if (el.isContentEditable) return el.innerText || "";
+      if (el.value != null) return String(el.value);
+      return el.innerText || el.textContent || "";
+    } catch (e) { return ""; }
+  }
+  function sendFieldMessage(payload) {
+    try {
+      browser.runtime.sendNativeMessage("autospace", payload).catch(function () {});
+    } catch (e) { /* shell not listening */ }
+  }
+  function stopValuePoll() {
+    if (valuePollTimer !== null) { clearInterval(valuePollTimer); valuePollTimer = null; }
+  }
+  function reportValueIfChanged() {
+    if (!focusedField || focusedKind === "password") return;
+    if (!document.contains(focusedField)) return;
+    var value = fieldValue(focusedField, focusedKind);
+    if (value === lastReportedValue) return;
+    lastReportedValue = value;
+    sendFieldMessage({
+      type: "field-value", token: focusedToken, kind: focusedKind, value: value
+    });
+  }
+  function reportFieldFocus(el) {
+    var kind = fieldKindOf(el);
+    if (!kind) return;
+    focusedField = el;
+    focusedKind = kind;
+    focusedToken = tokenFor(el);
+    lastReportedValue = fieldValue(el, kind);
+    sendFieldMessage({
+      type: "field-focus", token: focusedToken, kind: kind,
+      value: lastReportedValue, host: location.hostname || ""
+    });
+    stopValuePoll();
+    if (kind !== "password") {
+      valuePollTimer = setInterval(reportValueIfChanged, 500);
+    }
+  }
+  function setFieldValue(value, token) {
+    var el = focusedField;
+    if (!el || (token && token !== focusedToken)) return;
+    if (!document.contains(el)) return;
+    try {
+      suppressValueReport = true;
       if (el.isContentEditable) {
         el.innerText = value;
-      } else {
+      } else if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") {
         var proto = el.tagName === "TEXTAREA"
           ? window.HTMLTextAreaElement.prototype
           : window.HTMLInputElement.prototype;
         var setter = Object.getOwnPropertyDescriptor(proto, "value");
         if (setter && setter.set) setter.set.call(el, value);
         else el.value = value;
+      } else {
+        el.innerText = value;
       }
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-      el.dispatchEvent(new Event("change", { bubbles: true }));
+      lastReportedValue = focusedKind === "password" ? "" : value;
+      el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
     } catch (e) { /* the field keeps its own value */ }
+    suppressValueReport = false;
   }
-  function submitField() {
+  function submitField(token) {
     var el = focusedField;
-    if (!el) return;
+    if (!el || (token && token !== focusedToken)) return;
     try {
       var form = el.form || (el.closest ? el.closest("form") : null);
       if (form) {
@@ -724,29 +906,231 @@
         else form.submit();
       } else {
         el.dispatchEvent(new KeyboardEvent("keydown", {
-          key: "Enter", code: "Enter", bubbles: true
+          key: "Enter", code: "Enter", bubbles: true, composed: true
+        }));
+        el.dispatchEvent(new KeyboardEvent("keyup", {
+          key: "Enter", code: "Enter", bubbles: true, composed: true
         }));
       }
     } catch (e) { /* nothing to submit */ }
   }
+  function blurField(token) {
+    if (token && token !== focusedToken) return;
+    try { if (focusedField) focusedField.blur(); } catch (e) {}
+  }
   document.addEventListener("focusin", function (e) {
-    if (!isTextField(e.target)) return;
-    focusedField = e.target;
-    try {
-      browser.runtime.sendNativeMessage("autospace", {
-        type: "field-focus", value: fieldValue(e.target)
-      }).catch(function () {});
-    } catch (err) { /* shell not listening */ }
+    var el = fieldFromEvent(e);
+    if (el) reportFieldFocus(el);
   }, true);
+  // Re-tap: an already-focused field fires no focusin, so pointer
+  // and click re-report. The app treats a repeat report for its
+  // current field as reopen, keeping the local text.
+  ["pointerdown", "click"].forEach(function (ev) {
+    document.addEventListener(ev, function (e) {
+      var el = fieldFromEvent(e);
+      if (el) reportFieldFocus(el);
+    }, true);
+  });
   document.addEventListener("focusout", function (e) {
-    if (e.target !== focusedField) return;
+    var el = fieldFromEvent(e);
+    if (!el || el !== focusedField) return;
+    // Moving field to field: the next focusin owns the keyboard;
+    // this blur still reports, and the app ignores it unless it
+    // names the field it is editing.
+    var token = focusedToken;
     focusedField = null;
-    try {
-      browser.runtime.sendNativeMessage("autospace", {
-        type: "field-blur"
-      }).catch(function () {});
-    } catch (err) { /* shell not listening */ }
+    focusedToken = null;
+    focusedKind = null;
+    stopValuePoll();
+    sendFieldMessage({ type: "field-blur", token: token });
   }, true);
+  ["input", "change"].forEach(function (ev) {
+    document.addEventListener(ev, function (e) {
+      if (suppressValueReport) return;
+      var el = fieldFromEvent(e);
+      if (el && el === focusedField) reportValueIfChanged();
+    }, true);
+  });
+
+  /* r231: picture-fit fullscreen + fullscreen takeover.
+   * Picture-fit (Bare 0013 pattern): when a video element itself is
+   * fullscreen, size it to the picture rect so the UA controls sit
+   * on the picture, not the letterbox; container fullscreen keeps
+   * the site controls and only gets object-fit contain. Works for
+   * MSE/DRM in-page playback because nothing leaves the page.
+   * Takeover: a playing fullscreen video with a direct playable
+   * URL is reported to the app; on its takeover-start the page
+   * video pauses and hides while the AutoSpace player plays on
+   * top, and takeover-restore puts it back at the player's
+   * position, unhides, resumes, and exits fullscreen. Blob/MSE
+   * with no manifest and DRM report as in-page and the app leaves
+   * them to picture-fit, silently. */
+  var takeoverVideo = null;
+  var takeoverToken = null;
+  var takeoverPrevVisibility = "";
+  var fitVideo = null;
+  var fitPrevStyle = null;
+  function installPictureFitCss() {
+    try {
+      if (document.getElementById("autospace-picture-fit")) return;
+      var st = document.createElement("style");
+      st.id = "autospace-picture-fit";
+      st.textContent =
+        "video:fullscreen{object-fit:contain!important;background:#000!important}" +
+        ":fullscreen{background:#000!important}" +
+        ":fullscreen video{object-fit:contain!important}";
+      (document.head || document.documentElement).appendChild(st);
+    } catch (e) { /* best-effort */ }
+  }
+  function clearPictureFit() {
+    if (fitVideo && fitPrevStyle !== null) {
+      try { fitVideo.style.cssText = fitPrevStyle; } catch (e) {}
+    }
+    fitVideo = null;
+    fitPrevStyle = null;
+  }
+  function applyPictureFit() {
+    installPictureFitCss();
+    var fs = document.fullscreenElement;
+    if (!fs || fs.tagName !== "VIDEO") { clearPictureFit(); return; }
+    var rect = pictureFitRect(
+      window.innerWidth, window.innerHeight, fs.videoWidth, fs.videoHeight
+    );
+    if (!rect) return;
+    if (fitVideo !== fs) {
+      clearPictureFit();
+      fitVideo = fs;
+      fitPrevStyle = fs.style.cssText || "";
+    }
+    try {
+      fs.style.width = rect.width + "px";
+      fs.style.height = rect.height + "px";
+      fs.style.marginLeft = rect.left + "px";
+      fs.style.marginTop = rect.top + "px";
+      fs.style.objectFit = "contain";
+      fs.style.background = "#000";
+    } catch (e) { /* the CSS rule still applies */ }
+  }
+  function fullscreenVideo() {
+    var fs = document.fullscreenElement;
+    if (!fs) return null;
+    if (fs.tagName === "VIDEO") return fs;
+    try {
+      var vids = fs.querySelectorAll ? fs.querySelectorAll("video") : [];
+      var best = null;
+      var bestArea = 0;
+      for (var i = 0; i < vids.length; i++) {
+        var r = vids[i].getBoundingClientRect();
+        var area = r.width * r.height;
+        if (area > bestArea) { bestArea = area; best = vids[i]; }
+      }
+      return best;
+    } catch (e) { return null; }
+  }
+  function reportFullscreenVideo() {
+    var video = fullscreenVideo();
+    if (!video) return;
+    try {
+      if (video.paused) return;
+      var src = video.currentSrc || video.src || "";
+      var token = FRAME_ID + ":fs" + (++fieldCounter);
+      takeoverToken = token;
+      takeoverVideo = video;
+      sendFieldMessage({
+        type: "fullscreen-video",
+        token: token,
+        url: src,
+        srcKind: takeoverSrcKind(src, !!video.mediaKeys),
+        drm: !!video.mediaKeys,
+        positionMs: Math.round((video.currentTime || 0) * 1000),
+        rate: video.playbackRate || 1,
+        volume: video.muted ? 0 : (video.volume == null ? 1 : video.volume),
+        host: location.hostname || "",
+        title: document.title || ""
+      });
+    } catch (e) { /* in-page fullscreen stands */ }
+  }
+  function pausePageVideo(url) {
+    var found = null;
+    try {
+      var vids = document.querySelectorAll("video");
+      for (var i = 0; i < vids.length; i++) {
+        var src = vids[i].currentSrc || vids[i].src || "";
+        var sources = vids[i].querySelectorAll ? vids[i].querySelectorAll("source") : [];
+        var match = src === url;
+        for (var j = 0; j < sources.length && !match; j++) {
+          if (sources[j].src === url) match = true;
+        }
+        if (match) { found = vids[i]; break; }
+      }
+    } catch (e) { /* report not found below */ }
+    var payload = {
+      type: "video-paused", url: url, found: !!found,
+      positionMs: 0, rate: 1, volume: 1
+    };
+    if (found) {
+      try {
+        payload.positionMs = Math.round((found.currentTime || 0) * 1000);
+        payload.rate = found.playbackRate || 1;
+        payload.volume = found.muted ? 0 : (found.volume == null ? 1 : found.volume);
+        found.pause();
+      } catch (e) { /* position still reported */ }
+    }
+    sendFieldMessage(payload);
+  }
+  function takeoverStart(token) {
+    if (!takeoverVideo || (token && token !== takeoverToken)) return;
+    try {
+      takeoverPrevVisibility = takeoverVideo.style.visibility || "";
+      takeoverVideo.pause();
+      takeoverVideo.style.visibility = "hidden";
+    } catch (e) { /* the player is already opening */ }
+  }
+  function takeoverRestore(msg) {
+    var video = takeoverVideo;
+    takeoverVideo = null;
+    takeoverToken = null;
+    clearPictureFit();
+    if (video) {
+      try {
+        if (msg && typeof msg.positionMs === "number" && isFinite(msg.positionMs)) {
+          video.currentTime = Math.max(0, msg.positionMs / 1000);
+        }
+        if (msg && typeof msg.rate === "number" && msg.rate > 0) {
+          video.playbackRate = msg.rate;
+        }
+        if (msg && typeof msg.volume === "number") {
+          video.volume = Math.min(1, Math.max(0, msg.volume));
+          video.muted = msg.volume <= 0;
+        }
+        video.style.visibility = takeoverPrevVisibility;
+        var played = video.play();
+        if (played && played.catch) played.catch(function () {});
+      } catch (e) { /* the page keeps its own state */ }
+    }
+    try {
+      if (document.fullscreenElement && document.exitFullscreen) {
+        var exited = document.exitFullscreen();
+        if (exited && exited.catch) exited.catch(function () {});
+      }
+    } catch (e) { /* fullscreen already gone */ }
+  }
+  document.addEventListener("fullscreenchange", function () {
+    if (document.fullscreenElement) {
+      applyPictureFit();
+      // A short settle so a just-entered player is actually playing
+      // before the takeover decision reads it.
+      setTimeout(function () {
+        applyPictureFit();
+        reportFullscreenVideo();
+      }, 350);
+    } else {
+      clearPictureFit();
+      if (!takeoverVideo) takeoverToken = null;
+    }
+  }, true);
+  window.addEventListener("resize", applyPictureFit);
+  installPictureFitCss();
 
   /* r229 (AutoSpace): reader extraction. Picks the densest
    * article-like container, strips scripts/styles/forms/media,
@@ -831,7 +1215,10 @@
       videoIdFromUrl: videoIdFromUrl,
       extractYtInitialPlayerResponse: extractYtInitialPlayerResponse,
       ytInitialManifests: ytInitialManifests,
-      isSegmentNoise: isSegmentNoise
+      isSegmentNoise: isSegmentNoise,
+      classifyField: classifyField,
+      pictureFitRect: pictureFitRect,
+      takeoverSrcKind: takeoverSrcKind
     };
   }
 })();

@@ -209,6 +209,18 @@ internal fun BrowserSettingsOverlay(
             },
             onEditSearchEngine = onEditSearchEngine,
             onEditBlockRules = onEditBlockRules,
+            fullscreenTakeoverOn = BrowserStore.fullscreenTakeover(context),
+            onFullscreenTakeover = { on ->
+                BrowserStore.setFullscreenTakeover(context, on); onRefresh()
+            },
+            siteTakeoverOff = host.isNotBlank() &&
+                BrowserStore.isFullscreenTakeoverOff(context, host),
+            onSiteTakeoverOff = { off ->
+                if (host.isNotBlank()) {
+                    BrowserStore.setFullscreenTakeoverOff(context, host, off)
+                    onRefresh()
+                }
+            },
         )
         // uBlock Origin row, pinned above the sheet's bottom edge.
         Box(

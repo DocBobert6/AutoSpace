@@ -362,6 +362,10 @@ fun MiniVideoCard(
             ?: VideoPositionSync.livePositionFor(item.url)
             ?: 0L
     }
+    // r231: a browser long-press handoff carries rate + volume too.
+    val switchRateVolume = remember(item.url) {
+        VideoPositionSync.consumeSwitchRateVolume(item.url)
+    }
 
     // One player per card, mirroring the full player: audio attributes
     // USAGE_MEDIA + MOVIE with audio-focus handling (Media3 1.11 has
@@ -385,6 +389,8 @@ fun MiniVideoCard(
                     VideoUrl.Kind.DASH -> builder.setMimeType(MimeTypes.APPLICATION_MPD)
                     else -> builder
                 }
+                switchRateVolume.first?.let { setPlaybackSpeed(it) }
+                switchRateVolume.second?.let { volume = it }
                 setMediaItem(builder.build(), initialPositionMs)
                 prepare()
                 play()

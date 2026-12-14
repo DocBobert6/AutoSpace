@@ -1371,5 +1371,38 @@ object BrowserStore {
             encodeSiteHostSet(siteHostsWith(videoPopupOffHosts(context), key, off)),
         )
     }
+
+    // ---- Fullscreen takeover (r231) ----
+    // A fullscreen page video with a direct playable URL is taken
+    // over by the AutoSpace player. Global default ON; a per-site
+    // opt-out set (same host-set codec as the video pop-up opt-out)
+    // keeps that site in the page. Only a normal tab writes the
+    // per-site set, same as the r208 exceptions.
+    private const val KEY_FULLSCREEN_TAKEOVER = "browser_fullscreen_takeover"
+    private const val KEY_FULLSCREEN_TAKEOVER_OFF = "browser_fullscreen_takeover_off"
+
+    fun fullscreenTakeover(context: Context): Boolean =
+        AppSettings.getString(context, KEY_FULLSCREEN_TAKEOVER, "true") != "false"
+
+    fun setFullscreenTakeover(context: Context, on: Boolean) {
+        AppSettings.putString(context, KEY_FULLSCREEN_TAKEOVER, on.toString())
+    }
+
+    fun fullscreenTakeoverOffHosts(context: Context): Set<String> =
+        decodeSiteHostSet(AppSettings.getString(context, KEY_FULLSCREEN_TAKEOVER_OFF, ""))
+
+    fun isFullscreenTakeoverOff(context: Context, host: String): Boolean =
+        isSiteHostIn(fullscreenTakeoverOffHosts(context), host)
+
+    /** Store or clear a per-site fullscreen-takeover opt-out. */
+    fun setFullscreenTakeoverOff(context: Context, host: String, off: Boolean) {
+        val key = host.lowercase()
+        if (key.isBlank()) return
+        AppSettings.putString(
+            context,
+            KEY_FULLSCREEN_TAKEOVER_OFF,
+            encodeSiteHostSet(siteHostsWith(fullscreenTakeoverOffHosts(context), key, off)),
+        )
+    }
 }
 
