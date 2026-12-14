@@ -340,6 +340,8 @@ object BrowserDownloads {
         referer: String? = null,
         userAgent: String? = null,
         cookieHeader: String? = null,
+        qualityLabel: String? = null,
+        qualityMaxBitrate: Long = 0L,
     ): BrowserStore.DownloadRecord? {
         val effectiveMedia = isMedia ?: isMediaMime(mimeType)
         // r203: the tap-time identity — the page as Referer, the
@@ -354,11 +356,11 @@ object BrowserDownloads {
         )
         when (routeFor(url, effectiveMedia, BrowserStore.segmentedDownloadsEnabled(context))) {
             DownloadRoute.HLS_WORKER ->
-                return enqueueWorkerDownload(context, url, contentDisposition, mimeType, isPrivate, identity)
+                return enqueueWorkerDownload(context, url, contentDisposition, mimeType, isPrivate, identity, qualityLabel, qualityMaxBitrate)
             DownloadRoute.DASH_WORKER ->
-                return enqueueDashDownload(context, url, contentDisposition, mimeType, isPrivate, identity)
+                return enqueueDashDownload(context, url, contentDisposition, mimeType, isPrivate, identity, qualityLabel, qualityMaxBitrate)
             DownloadRoute.SEGMENTED_WORKER ->
-                return enqueueSegmentedDownload(context, url, contentDisposition, mimeType, isPrivate, identity)
+                return enqueueSegmentedDownload(context, url, contentDisposition, mimeType, isPrivate, identity, qualityLabel, qualityMaxBitrate)
             DownloadRoute.PLAIN -> Unit
         }
         if (shouldWaitForWifi(
@@ -380,6 +382,8 @@ object BrowserDownloads {
                 referer = identity.referer,
                 cookie = identity.cookie,
                 userAgent = identity.userAgent,
+                qualityLabel = qualityLabel,
+                qualityMaxBitrate = qualityMaxBitrate,
             )
             BrowserStore.addDownload(context, record)
             GearslipLog.i("car browser download waiting for Wi-Fi: $fileName")
@@ -403,6 +407,8 @@ object BrowserDownloads {
                 referer = identity.referer,
                 cookie = identity.cookie,
                 userAgent = identity.userAgent,
+                qualityLabel = qualityLabel,
+                qualityMaxBitrate = qualityMaxBitrate,
             )
             BrowserStore.addDownload(context, record)
             GearslipLog.i("car browser download started: $fileName")
@@ -426,6 +432,8 @@ object BrowserDownloads {
         mimeType: String?,
         isPrivate: Boolean,
         identity: DownloadIdentity,
+        qualityLabel: String? = null,
+        qualityMaxBitrate: Long = 0L,
     ): BrowserStore.DownloadRecord? {
         val guessed = URLUtil.guessFileName(url, contentDisposition, mimeType)
         val fileName = if (guessed.lowercase().endsWith(".m3u8")) {
@@ -448,6 +456,8 @@ object BrowserDownloads {
             referer = identity.referer,
             cookie = identity.cookie,
             userAgent = identity.userAgent,
+            qualityLabel = qualityLabel,
+            qualityMaxBitrate = qualityMaxBitrate,
         )
         BrowserStore.addDownload(context, record)
         return runCatching {
@@ -481,6 +491,8 @@ object BrowserDownloads {
         mimeType: String?,
         isPrivate: Boolean,
         identity: DownloadIdentity,
+        qualityLabel: String? = null,
+        qualityMaxBitrate: Long = 0L,
     ): BrowserStore.DownloadRecord? {
         val guessed = URLUtil.guessFileName(url, contentDisposition, mimeType)
         val fileName = if (guessed.lowercase().endsWith(".mpd")) {
@@ -503,6 +515,8 @@ object BrowserDownloads {
             referer = identity.referer,
             cookie = identity.cookie,
             userAgent = identity.userAgent,
+            qualityLabel = qualityLabel,
+            qualityMaxBitrate = qualityMaxBitrate,
         )
         BrowserStore.addDownload(context, record)
         return runCatching {
@@ -535,6 +549,8 @@ object BrowserDownloads {
         mimeType: String?,
         isPrivate: Boolean,
         identity: DownloadIdentity,
+        qualityLabel: String? = null,
+        qualityMaxBitrate: Long = 0L,
     ): BrowserStore.DownloadRecord? {
         val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
         val record = BrowserStore.DownloadRecord(
@@ -552,6 +568,8 @@ object BrowserDownloads {
             referer = identity.referer,
             cookie = identity.cookie,
             userAgent = identity.userAgent,
+            qualityLabel = qualityLabel,
+            qualityMaxBitrate = qualityMaxBitrate,
         )
         BrowserStore.addDownload(context, record)
         return runCatching {

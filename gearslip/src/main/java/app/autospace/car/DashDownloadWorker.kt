@@ -2,6 +2,7 @@ package app.autospace.car
 
 import android.content.Context
 import androidx.media3.common.MediaItem
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.Clock
 import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.datasource.DefaultDataSource
@@ -48,8 +49,10 @@ import kotlin.coroutines.resume
  * unsupported codec, DRM-protected presentation) marks the
  * record FAILED and never produces a file, because a partial or
  * undecryptable export wearing a finished name would be a
- * broken file. No quality picker exists for this port, by
- * decision — Transformer exports the presentation as offered.
+ * broken file. r233: a picked quality rides on the record as
+ * a bitrate; the export's track selection is pinned to it.
+ * Auto (no cap) exports the presentation as offered, largest
+ * first, exactly as before.
  *
  * No JVM seam exists for the remux itself (Transformer needs the
  * Android framework and device codecs), so it rests on CI
@@ -87,7 +90,7 @@ class DashDownloadWorker(
                 // this run exports from scratch.
                 exportFile.delete()
             }
-            val exported = exportDash(applicationContext, manifestUrl, exportFile, identity, snapshot, record.isPrivate)
+            val exported = exportDash(applicationContext, manifestUrl, exportFile, identity, snapshot, record.isPrivate, record.qualityMaxBitrate)
             if (!exported) {
                 markWorkerFailed(applicationContext, recordId)
                 return@withContext Result.failure()
@@ -159,6 +162,7 @@ class DashDownloadWorker(
         identity: BrowserDownloads.DownloadIdentity,
         snapshot: BrowserDownloads.CookieSnapshot?,
         isPrivate: Boolean,
+        qualityMaxBitrate: Long = 0L,
     ): Boolean =
         suspendCancellableCoroutine { continuation ->
             val http = DefaultHttpDataSource.Factory()
@@ -209,7 +213,20 @@ class DashDownloadWorker(
             })
             continuation.invokeOnCancellation { transformer.cancel() }
             runCatching {
-                transformer.start(MediaItem.fromUri(manifestUrl), outputFile.absolutePath)
+                val item = if (qualityMaxBitrate > 0) {
+                    MediaItem.Builder()
+                        .setUri(manifestUrl)
+                        .setTrackSelectionParameters(
+                            TrackSelectionParameters.Builder()
+                                .setMinVideoBitrate(qualityMaxBitrate.toInt())
+                                .setMaxVideoBitrate(qualityMaxBitrate.toInt())
+                                .build(),
+                        )
+                        .build()
+                } else {
+                    MediaItem.fromUri(manifestUrl)
+                }
+                transformer.start(item, outputFile.absolutePath)
             }.getOrElse { e ->
                 GearslipLog.e("car browser DASH export FAILED to start: ${GearslipLog.loggableUrl(manifestUrl)} - ${e.message}")
                 if (continuation.isActive) continuation.resume(false)

@@ -234,6 +234,7 @@
         if (msg && msg.type === "reduced-motion") applyReducedMotion(!!msg.on);
         if (msg && msg.type === "force-zoom") applyForceZoom(!!msg.on);
         if (msg && msg.type === "video-popup-refresh") queryVideoPopup();
+        if (msg && msg.type === "background-playback") applyBackgroundPlayback(!!msg.on);
         if (msg && msg.type === "autoplay-muted") applyAutoplayMuted(!!msg.muted);
         // alpha.10: Save offline — the app asks for this
         // page's HTML over the port; the script answers with
@@ -403,6 +404,68 @@
         if (old) old.remove();
       }
     } catch (e) { /* best-effort */ }
+  }
+
+  /* r233: background media playback. For an allowlisted site
+   * the page is told it is still visible — document.hidden
+   * false, visibilityState "visible", hasFocus true, and
+   * visibilitychange never reaches page listeners — so in-page
+   * audio/video keeps playing when the browser is left or
+   * another tab is shown (the Bare visibility-spoof shape).
+   * The spoof must run in the page's own context: a content
+   * script's expandos are invisible to page script, so a small
+   * script is injected. A strict page CSP can block that
+   * injection, and a site checking deeper (rAF cadence,
+   * IntersectionObserver, media session) may still pause —
+   * that ceiling is stated in settings, not faked around.
+   * The app decides per host (background-playback-query, top
+   * frame host) and pushes changes on the port. Private tabs
+   * are answered off by the app, always. */
+  var backgroundPlaybackOn = false;
+  function applyBackgroundPlayback(on) {
+    backgroundPlaybackOn = !!on;
+    try {
+      var code =
+        "(function(){var w=window;" +
+        "w.__autospaceBgPlay=" + (backgroundPlaybackOn ? "true" : "false") + ";" +
+        "if(w.__autospaceBgInstalled)return;w.__autospaceBgInstalled=true;" +
+        "var d=document;" +
+        "var proto=Object.getPrototypeOf(d);" +
+        "var hiddenDesc=Object.getOwnPropertyDescriptor(proto,'hidden');" +
+        "var stateDesc=Object.getOwnPropertyDescriptor(proto,'visibilityState');" +
+        "try{Object.defineProperty(d,'hidden',{configurable:true,get:function(){" +
+        "return w.__autospaceBgPlay?false:(hiddenDesc&&hiddenDesc.get?hiddenDesc.get.call(d):false);}});}catch(e){}" +
+        "try{Object.defineProperty(d,'visibilityState',{configurable:true,get:function(){" +
+        "return w.__autospaceBgPlay?'visible':(stateDesc&&stateDesc.get?stateDesc.get.call(d):'visible');}});}catch(e){}" +
+        "var origHasFocus=d.hasFocus?d.hasFocus.bind(d):null;" +
+        "try{d.hasFocus=function(){return w.__autospaceBgPlay?true:(origHasFocus?origHasFocus():true);};}catch(e){}" +
+        "var swallow=function(e){if(w.__autospaceBgPlay){" +
+        "e.stopImmediatePropagation();e.stopPropagation();}};" +
+        "w.addEventListener('visibilitychange',swallow,true);" +
+        "d.addEventListener('visibilitychange',swallow,true);" +
+        "})();";
+      var script = document.createElement("script");
+      script.textContent = code;
+      (document.head || document.documentElement).appendChild(script);
+      script.remove();
+    } catch (e) { /* CSP or a locked-down page: no spoof */ }
+  }
+  function queryBackgroundPlayback() {
+    try {
+      var host = "";
+      try {
+        var top = window.location.ancestorOrigins &&
+          window.location.ancestorOrigins[0];
+        host = top ? new URL(top).hostname : (location.hostname || "");
+      } catch (e) { host = location.hostname || ""; }
+      browser.runtime.sendNativeMessage("autospace", {
+        type: "background-playback-query", host: host
+      }).then(function (reply) {
+        if (reply && typeof reply.on === "boolean") {
+          applyBackgroundPlayback(reply.on);
+        }
+      }).catch(function () { /* default: no background playback */ });
+    } catch (e) { /* native bridge not ready */ }
   }
 
   /* r232: overlay-penetrating long-press media. On a
@@ -1333,6 +1396,7 @@
   queryZoom();
   queryPrivacy();
   queryAutoplay();
+  queryBackgroundPlayback();
   setTimeout(function () { report("t+2s"); }, 2000);
   setTimeout(function () { report("t+6s"); }, 6000);
 

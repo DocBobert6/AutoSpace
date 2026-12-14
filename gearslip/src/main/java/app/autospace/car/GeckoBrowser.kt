@@ -323,7 +323,12 @@ object GeckoBrowser {
     fun selectTab(tab: GeckoTab) {
         activeTabId = tab.id
         tabs.forEach { other ->
-            if (other !== tab && other.session.isOpen) {
+            // r233: an allowlisted background-playback tab stays
+            // active when another tab is shown, so its audio is
+            // not suspended by the switch.
+            if (other !== tab && other.session.isOpen &&
+                !backgroundPlaybackTab(other)
+            ) {
                 runCatching { other.session.setActive(false) }
             }
         }
@@ -354,6 +359,36 @@ object GeckoBrowser {
         }
         tabs.clear()
         if (hadPrivate) wipePrivateData()
+    }
+
+    /** r233: set by the explicit Close browser row so leaving
+     *  really closes tabs (and stops background playback)
+     *  instead of keeping an allowlisted tab alive. */
+    var forceCloseOnLeave: Boolean = false
+
+    /** r233: whether [tab] may keep playing in the background. */
+    fun backgroundPlaybackTab(tab: GeckoTab): Boolean {
+        val ctx = appContext ?: return false
+        return backgroundPlaybackApplies(
+            hostOf(tab.url.value),
+            BrowserStore.backgroundPlaybackHosts(ctx),
+            tab.isPrivate,
+            BrowserStore.deleteOnExit(ctx),
+        ) && !tab.isStartPage.value
+    }
+
+    /** r233: any tab that should survive leaving the browser. */
+    fun hasBackgroundPlaybackTab(): Boolean =
+        !forceCloseOnLeave && tabs.any { backgroundPlaybackTab(it) }
+
+    /** r233: push the background-playback state to every tab. */
+    fun pushBackgroundPlayback() {
+        tabs.forEach { tab ->
+            postToTab(tab, JSONObject().apply {
+                put("type", "background-playback")
+                put("on", backgroundPlaybackTab(tab))
+            })
+        }
     }
 
     fun wipePrivateData() {
@@ -1183,6 +1218,21 @@ object GeckoBrowser {
                         JSONObject().put("muted", BrowserStore.autoplayMuted(mode)) as Any
                     )
                 }
+                "background-playback-query" -> {
+                    val ctx = appContext
+                    val queryHost = message.optString("host").lowercase()
+                        .ifBlank { tab?.let { hostOf(it.url.value) } ?: "" }
+                    val on = ctx != null && tab != null &&
+                        backgroundPlaybackApplies(
+                            queryHost,
+                            BrowserStore.backgroundPlaybackHosts(ctx),
+                            tab.isPrivate,
+                            BrowserStore.deleteOnExit(ctx),
+                        )
+                    GeckoResult.fromValue(
+                        JSONObject().put("on", on) as Any
+                    )
+                }
                 "video-popup-query" -> {
                     val ctx = appContext
                     val popupHost = message.optString("host").lowercase()
@@ -1263,7 +1313,10 @@ object GeckoBrowser {
                     if (tab != null && items != null) {
                         for (i in 0 until items.length()) {
                             val obj = items.optJSONObject(i) ?: continue
-                            noteMedia(tab, obj.optString("url"))
+                            noteMedia(
+                                tab, obj.optString("url"),
+                                kind = obj.optString("kind").takeIf { it.isNotBlank() },
+                            )
                         }
                     }
                     null
@@ -1361,12 +1414,44 @@ object GeckoBrowser {
         }
     }
 
-    private fun noteMedia(tab: GeckoTab, url: String) {
-        if (!VideoUrl.isPlayableUrl(url)) return
-        if (tab.foundMedia.size >= 50) return
-        if (tab.foundMedia.none { it.url == url }) {
-            tab.foundMedia.add(0, FoundMedia(url, tab.title.value.takeIf { it.isNotBlank() }))
+    /**
+     * r233: the media-net registry. Range parameters are
+     * stripped on entry, so slice fetches of one rendition
+     * collapse to one whole-file row. Extension-less media the
+     * network observer classified (kind/MIME/size) is kept —
+     * that is the save-what's-playing source — while segment
+     * noise and embed pages never enter. A repeat sighting
+     * enriches the row instead of duplicating it.
+     */
+    private fun noteMedia(
+        tab: GeckoTab,
+        rawUrl: String,
+        kind: String? = null,
+        mime: String? = null,
+        contentLength: Long? = null,
+    ) {
+        val url = stripRangeParams(rawUrl)
+        val candidate = SaveCandidate(url, kind, mime, contentLength)
+        if (isSegmentNoiseUrl(url) || saveCandidateKind(candidate) == null) return
+        val existing = tab.foundMedia.indexOfFirst { it.url == url }
+        if (existing >= 0) {
+            val old = tab.foundMedia[existing]
+            tab.foundMedia[existing] = old.copy(
+                kind = old.kind ?: kind,
+                mime = old.mime ?: mime,
+                contentLength = old.contentLength ?: contentLength,
+            )
+            return
         }
+        if (tab.foundMedia.size >= 50) return
+        tab.foundMedia.add(
+            0,
+            FoundMedia(
+                url,
+                tab.title.value.takeIf { it.isNotBlank() },
+                kind, mime, contentLength,
+            ),
+        )
     }
 
     private fun noteNetMedia(message: JSONObject) {
@@ -1375,7 +1460,13 @@ object GeckoBrowser {
         if (url.isBlank() || pageHost.isBlank()) return
         val matches = tabs.filter { hostOf(it.url.value) == pageHost }
         if (matches.size != 1) return
-        noteMedia(matches[0], url)
+        noteMedia(
+            matches[0], url,
+            kind = message.optString("kind").takeIf { it.isNotBlank() },
+            mime = message.optString("mime").takeIf { it.isNotBlank() },
+            contentLength = message.optString("contentLength")
+                .toLongOrNull()?.takeIf { it > 0 },
+        )
     }
 
     private fun noteBlockedReport(message: JSONObject) {

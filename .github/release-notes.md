@@ -1,19 +1,13 @@
-AutoSpace 0.5.0-beta.23 is the twenty-third public beta — a prerelease, on the beta line.
+AutoSpace 0.5.0-beta.24 is the twenty-fourth public beta — a prerelease, on the beta line.
 
 ## New features
-- Browser settings are now category pages: This site, Privacy & blocking, Page & display, Downloads, Search, Library, and Browser. Every setting kept its place exactly once, including the fullscreen video takeover pair.
-- Tracking protection level (Strict, Basic, or Off) applies live; Strict stays the default.
-- AMP links open as the canonical page instead of the stripped AMP copy.
-- Copy page URL in the browser menu, and bookmarks import/export as an HTML file from Library settings (import merges, duplicates by address are skipped).
-- Google Search Fixer joins uBlock Origin as an approved extension you can install from Privacy & blocking, with the same install prompt.
-- Force zoom overrides sites that lock pinch zoom; reduced motion stills page animation; the video pop-up button gets a global switch beside its per-site opt-out.
-- Add your own filter list by address, and tell a site to always keep outside-app links in the browser so it stops asking.
-- Long-pressing a video or audio under a transparent overlay finds the media, with play, download, and copy rows.
+- Background media playback: opt a site in under This site and its page audio keeps playing when you leave the browser or switch tabs. The allowlist is managed in Page & display, private tabs never keep playing, and Close browser stops it. A site that checks more than page visibility may still pause.
+- Save what's playing in the media sheet: downloads the largest rendition the page exposed, plus its separate audio file when the video carries none, through the normal downloads stack. DRM-locked and segmented streams with no direct file or manifest cannot be saved, and the sheet says so.
+- Per-site storage manager in Privacy & blocking: clear one site's cookies and data without signing out everywhere. The engine does not report stored sizes, so none are shown.
+- Download quality picker: HLS and DASH downloads list their renditions (resolution and bitrate) under Auto, which stays the default and picks the largest. The choice is remembered on the download.
 
 ## Improvements
-- All browser chrome — address bar, tabs, start page, menu, lists, prompts, reader, find bar, error page, and the field display above the keyboard — now uses the AutoSpace control kit in every style, light and dark, with 48dp targets and one shared row rhythm.
-- Pages load on the chrome surface color instead of flashing white.
-- The reader display settings (theme, font, size, spacing) now apply in the reader and from Page & display.
+- The media finder now lists extension-less media the network observer saw, with sizes where known, and slice fetches of one rendition collapse into one row.
 
 ## Bug fixes
 - Various bug fixes and stability improvements.

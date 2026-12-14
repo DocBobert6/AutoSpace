@@ -16,6 +16,12 @@ object Changelog {
 
     val releases = listOf(
         Release(
+            192, "0.5.0-beta.24",
+            listOf(
+                "Browser: sites you allow can keep their audio playing in the background when you leave the browser or switch tabs (opt in per site under This site; the list lives in Page & display). The media sheet gains Save what's playing, which downloads the largest rendition the page exposed, plus its separate audio file when there is one. Privacy & blocking gains a per-site storage manager, so one broken site can be cleared without signing out everywhere. HLS and DASH downloads now ask their quality first, with Auto (largest) as the default.",
+            ),
+        ),
+        Release(
             191, "0.5.0-beta.23",
             listOf(
                 "The browser chrome now matches the rest of AutoSpace in every style, light and dark: address bar, tabs, start page, menu, lists, prompts, reader, and find bar all use the same controls. Browser settings are organized into category pages — This site, Privacy & blocking, Page & display, Downloads, Search, Library, and Browser — with every setting kept. New: tracking-protection level (Strict, Basic, or Off), AMP links open as the real page, Copy page URL in the menu, Google Search Fixer can be installed like uBlock Origin, force zoom and reduced motion options, a global switch for the video pop-up button, your own filter-list address, sites can stop asking about outside apps, pages no longer flash white while loading, bookmarks import and export as a file, and long-pressing a video under a clear overlay finds the video.",

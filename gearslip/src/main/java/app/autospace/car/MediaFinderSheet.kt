@@ -14,9 +14,30 @@ import app.autospace.car.theme.GsButton
 import app.autospace.car.theme.GsSwitch
 import app.autospace.car.theme.GsTone
 
-/** One playable URL the finder saw on the current page. */
-data class FoundMedia(val url: String, val title: String? = null) {
-    val kindLabel: String get() = VideoUrl.labelFor(url)
+/**
+ * One playable URL the finder saw on the current page. r233:
+ * the registry also keeps what the probe reported about it —
+ * kind, MIME, and size — so Save what's playing can pick the
+ * largest rendition and pair its audio. Extension-less media
+ * (googlevideo-style) is listed by its reported kind.
+ */
+data class FoundMedia(
+    val url: String,
+    val title: String? = null,
+    val kind: String? = null,
+    val mime: String? = null,
+    val contentLength: Long? = null,
+) {
+    val kindLabel: String
+        get() = when (saveCandidateKind(toSaveCandidate())) {
+            "manifest" -> VideoUrl.labelFor(url).takeIf { it != "Media" } ?: "Stream"
+            "audio" -> "Audio"
+            "video" -> "Video"
+            else -> VideoUrl.labelFor(url)
+        }
+
+    fun toSaveCandidate(): SaveCandidate =
+        SaveCandidate(url, kind, mime, contentLength, title)
 }
 
 /**
@@ -34,23 +55,43 @@ fun MediaFinderSheet(
     onClose: () -> Unit,
     onPopOut: ((FoundMedia) -> Unit)? = null,
     onDownload: ((FoundMedia) -> Unit)? = null,
+    onSaveWhatsPlaying: ((SavePlan) -> Unit)? = null,
     popupOff: Boolean? = null,
     onPopupOffChange: ((Boolean) -> Unit)? = null,
 ) {
     BrowserSheet(title = "Media on this page", onClose = onClose) {
+        val plan = saveWhatsPlayingPlan(items.map { it.toSaveCandidate() })
+        if (plan != null && onSaveWhatsPlaying != null) {
+            BrowserRow(
+                title = "Save what's playing",
+                description = plan.summary +
+                    ". DRM-locked and segmented streams with no direct " +
+                    "file or manifest cannot be saved.",
+                icon = Icons.Filled.PlayArrow,
+                value = "Save",
+                onClick = { onSaveWhatsPlaying(plan) },
+            )
+        }
         if (items.isEmpty()) {
             BrowserEmptyNote(
                 "No playable media found on this page yet. Playable means a " +
                     "direct video/audio file or an HLS/DASH stream the page " +
-                    "exposes as a URL — DRM-locked streams and YouTube pages " +
-                    "are never listed.",
+                    "exposes as a URL. DRM-locked streams and streams the " +
+                    "page only plays in pieces, with no manifest, are " +
+                    "never listed.",
             )
         } else {
             items.forEach { item ->
                 BrowserRow(
                     title = item.title?.takeIf { it.isNotBlank() }
                         ?: item.kindLabel,
-                    description = item.url,
+                    description = listOfNotNull(
+                        formatMediaBytes(
+                            saveCandidateSize(item.toSaveCandidate())
+                                .takeIf { it > 0 },
+                        ),
+                        item.url,
+                    ).joinToString(" · "),
                     icon = Icons.Filled.PlayArrow,
                     value = item.kindLabel,
                     onClick = { onOpen(item) },

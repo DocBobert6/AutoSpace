@@ -854,6 +854,11 @@ object BrowserStore {
         val referer: String? = null,
         val cookie: String? = null,
         val userAgent: String? = null,
+        // r233: the quality choice remembered per download —
+        // its label for the library row and, for DASH, the
+        // bitrate cap the exporter honors (0 = Auto/largest).
+        val qualityLabel: String? = null,
+        val qualityMaxBitrate: Long = 0L,
     )
 
     private const val KEY_DOWNLOADS = "browser_downloads"
@@ -898,6 +903,8 @@ object BrowserStore {
                 encDownload(record.referer ?: ""),
                 encDownload(record.cookie ?: ""),
                 encDownload(record.userAgent ?: ""),
+                encDownload(record.qualityLabel ?: ""),
+                record.qualityMaxBitrate.toString(),
             ).joinToString("|")
         }
 
@@ -906,7 +913,7 @@ object BrowserStore {
         if (raw.isBlank()) return emptyList()
         return raw.lines().mapNotNull { line ->
             val parts = line.split("|")
-            if (parts.size != 8 && parts.size != 9 && parts.size != 11 && parts.size != 14) return@mapNotNull null
+            if (parts.size != 8 && parts.size != 9 && parts.size != 11 && parts.size != 14 && parts.size != 16) return@mapNotNull null
             val id = decDownload(parts[0])
             val url = decDownload(parts[1])
             if (id.isBlank() || url.isBlank()) return@mapNotNull null
@@ -930,6 +937,8 @@ object BrowserStore {
                 referer = parts.getOrNull(11)?.let { decDownload(it) }?.takeIf { it.isNotBlank() },
                 cookie = parts.getOrNull(12)?.let { decDownload(it) }?.takeIf { it.isNotBlank() },
                 userAgent = parts.getOrNull(13)?.let { decDownload(it) }?.takeIf { it.isNotBlank() },
+                qualityLabel = parts.getOrNull(14)?.let { decDownload(it) }?.takeIf { it.isNotBlank() },
+                qualityMaxBitrate = parts.getOrNull(15)?.toLongOrNull() ?: 0L,
             )
         }
     }
@@ -1476,6 +1485,31 @@ object BrowserStore {
             context,
             KEY_STAY_HERE_HOSTS,
             encodeSiteHostSet(siteHostsWith(stayHereHosts(context), key, remembered)),
+        )
+    }
+
+    // ---- Background media playback (r233) ----
+    // An allowlist of hosts whose page audio/video may keep
+    // playing when the browser is left or another tab is shown.
+    // Empty by default: nothing keeps playing until the user
+    // opts a site in, from This site or Page & display. Only a
+    // normal tab writes the set, same as the other exceptions.
+    private const val KEY_BACKGROUND_PLAYBACK_HOSTS = "browser_background_playback_hosts"
+
+    fun backgroundPlaybackHosts(context: Context): Set<String> =
+        decodeSiteHostSet(AppSettings.getString(context, KEY_BACKGROUND_PLAYBACK_HOSTS, ""))
+
+    fun isBackgroundPlaybackHost(context: Context, host: String): Boolean =
+        isSiteHostIn(backgroundPlaybackHosts(context), host)
+
+    /** Allow (or stop allowing) background playback for [host]. */
+    fun setBackgroundPlaybackHost(context: Context, host: String, allowed: Boolean) {
+        val key = host.lowercase()
+        if (key.isBlank()) return
+        AppSettings.putString(
+            context,
+            KEY_BACKGROUND_PLAYBACK_HOSTS,
+            encodeSiteHostSet(siteHostsWith(backgroundPlaybackHosts(context), key, allowed)),
         )
     }
 

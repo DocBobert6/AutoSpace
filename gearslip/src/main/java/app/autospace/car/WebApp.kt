@@ -321,14 +321,45 @@ fun WebApp(content: String) {
         url: String,
         disposition: String?,
         mime: String?,
+        isMedia: Boolean? = null,
+        qualityLabel: String? = null,
+        qualityMaxBitrate: Long = 0L,
+        cookie: String? = null,
+        cookieReady: Boolean = false,
     ) {
-        CookieBridge.request(url) { cookie ->
+        fun enqueue(cookieHeader: String?) {
             val record = BrowserDownloads.enqueueDownload(
                 context, url, disposition, mime, tab.isPrivate,
+                isMedia = isMedia,
                 referer = tab.url.value.takeIf { it.isNotBlank() },
-                cookieHeader = cookie,
+                cookieHeader = cookieHeader,
+                qualityLabel = qualityLabel,
+                qualityMaxBitrate = qualityMaxBitrate,
             )
             notice = if (record != null) "Download started" else "Download could not start"
+        }
+        if (cookieReady) enqueue(cookie)
+        else CookieBridge.request(url) { enqueue(it) }
+    }
+
+    // r233: an HLS/DASH media download asks its quality first;
+    // a direct file downloads at once. Save what's playing
+    // downloads the plan (manifest through the picker, or the
+    // largest direct video plus its paired audio file).
+    var qualityAsk by remember { mutableStateOf<QualityAsk?>(null) }
+    fun startMediaDownload(tab: GeckoBrowser.GeckoTab, url: String) {
+        if (BrowserDownloads.isHlsUrl(url) || BrowserDownloads.isDashUrl(url)) {
+            CookieBridge.request(url) { cookie ->
+                qualityAsk = QualityAsk(tab, url, cookie)
+            }
+        } else {
+            startDownload(tab, url, null, null, isMedia = true)
+        }
+    }
+    fun saveWhatsPlaying(tab: GeckoBrowser.GeckoTab, plan: SavePlan) {
+        startMediaDownload(tab, plan.primary.url)
+        plan.pairedAudio?.let { audio ->
+            startDownload(tab, audio.url, null, audio.mime, isMedia = true)
         }
     }
 
@@ -508,7 +539,12 @@ fun WebApp(content: String) {
             // restore the page video. Leaving for real runs this
             // dispose again with no takeover in flight.
             val takeoverInFlight = BrowserTakeoverState.active
-            if (!takeoverInFlight) {
+            // r233: an allowlisted background-playback tab stays
+            // alive on leave, like a takeover tab; the exit
+            // clearing below is deferred to the leave that
+            // really closes tabs. Close browser forces it.
+            val backgroundKeepAlive = GeckoBrowser.hasBackgroundPlaybackTab()
+            if (!takeoverInFlight && !backgroundKeepAlive) {
                 if (BrowserStore.deleteOnExit(context)) {
                     GeckoBrowser.clearData(deleteOnExitSelection())
                 } else {
@@ -528,6 +564,7 @@ fun WebApp(content: String) {
                 GeckoBrowser.closeAllTabs()
                 BrowserImmersiveState.exit()
             }
+            GeckoBrowser.forceCloseOnLeave = false
             GeckoBrowser.onNavigate = null
             GeckoBrowser.onDownload = null
             GeckoBrowser.onLongPress = null
@@ -1131,7 +1168,11 @@ fun WebApp(content: String) {
             },
             onDownload = { item ->
                 mediaOpen = false
-                startDownload(tab, item.url, null, null)
+                startMediaDownload(tab, item.url)
+            },
+            onSaveWhatsPlaying = { plan ->
+                mediaOpen = false
+                saveWhatsPlaying(tab, plan)
             },
             // r232: the per-site pop-up opt-out footer is wired
             // (it was stored and probed but never passed in).
@@ -1176,7 +1217,11 @@ fun WebApp(content: String) {
             onOpenLists = { section -> settingsOpen = false; listsSection = section },
             onOpenTabs = { settingsOpen = false; tabsOpen = true },
             onClose = { settingsOpen = false },
-            onCloseBrowser = { settingsOpen = false; navigator.home() },
+            onCloseBrowser = {
+                settingsOpen = false
+                GeckoBrowser.forceCloseOnLeave = true
+                navigator.home()
+            },
             onOpenClearData = { settingsOpen = false; clearDataOpen = true },
             onOpenBlocked = { settingsOpen = false; blockedOpen = true },
             onEditSearchEngine = { settingsOpen = false; searchEngineEditOpen = true },
@@ -1184,6 +1229,23 @@ fun WebApp(content: String) {
             onNotice = { notice = it },
             refreshTick = refreshTick,
             onRefresh = { refreshTick++ },
+        )
+    }
+    qualityAsk?.let { ask ->
+        DownloadQualitySheet(
+            ask = ask,
+            onPick = { option ->
+                qualityAsk = null
+                startDownload(
+                    ask.tab, option.downloadUrl ?: ask.url, null, null,
+                    isMedia = true,
+                    qualityLabel = option.label,
+                    qualityMaxBitrate = option.maxBitrate,
+                    cookie = ask.cookie,
+                    cookieReady = true,
+                )
+            },
+            onClose = { qualityAsk = null },
         )
     }
     if (clearDataOpen) {
@@ -1270,7 +1332,15 @@ fun WebApp(content: String) {
             negative = "Cancel",
             onAnswer = { ok ->
                 downloadAsk = null
-                if (ok) startDownload(askTab, url, meta.first, meta.second)
+                if (ok) {
+                    if (BrowserDownloads.isHlsUrl(url) ||
+                        BrowserDownloads.isDashUrl(url)
+                    ) {
+                        startMediaDownload(askTab, url)
+                    } else {
+                        startDownload(askTab, url, meta.first, meta.second)
+                    }
+                }
             },
         )
     }

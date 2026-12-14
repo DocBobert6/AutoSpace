@@ -316,6 +316,19 @@ private fun ThisSitePage(env: SettingsEnv) {
             env.refresh()
         }
     }
+    if (!isPrivate) {
+        BrowserToggleRow(
+            title = "Keep playing in the background",
+            description = "Audio from $host continues when you leave " +
+                "the browser or switch tabs",
+            icon = Icons.Filled.PlayArrow,
+            checked = BrowserStore.isBackgroundPlaybackHost(context, host),
+        ) { on ->
+            BrowserStore.setBackgroundPlaybackHost(context, host, on)
+            GeckoBrowser.pushBackgroundPlayback()
+            env.refresh()
+        }
+    }
     BrowserRow(
         title = "Open on phone",
         description = "Share this address to the phone browser",
@@ -612,6 +625,11 @@ private fun PrivacyPage(env: SettingsEnv, onEditCustomFilter: () -> Unit) {
         chevron = true,
         onClick = env.actions.onOpenClearData,
     )
+    SiteStorageManagerSection(
+        currentHost = if (env.hasSite) env.host else "",
+        onNotice = env.actions.onNotice,
+        onRefresh = { env.refresh() },
+    )
 }
 
 @Composable
@@ -718,6 +736,7 @@ private fun PageDisplayPage(env: SettingsEnv) {
             env.refresh()
         }
     }
+    BackgroundPlaybackSection(onRefresh = { env.refresh() })
     BrowserSectionHeader("Reader display")
     BrowserChipRow(
         title = null,
@@ -903,7 +922,7 @@ private fun BrowserPage(env: SettingsEnv) {
     )
     BrowserRow(
         title = "Close browser",
-        description = "Leave the browser and close its tabs",
+        description = "Leave the browser, close its tabs, and stop background playback",
         icon = Icons.Filled.Close,
         chevron = true,
         onClick = env.actions.onCloseBrowser,

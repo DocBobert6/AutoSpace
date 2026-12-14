@@ -9,8 +9,9 @@ import java.net.URI
  * and MediaStore publishing; this file only answers questions about
  * playlist text.
  *
- * Variant selection is best-bandwidth-always: this port has no quality
- * picker, by decision. A variant with no BANDWIDTH attribute counts as
+ * Variant selection defaults to best-bandwidth (the quality
+ * picker's Auto choice, r233); a picked rendition downloads its
+ * variant playlist directly. A variant with no BANDWIDTH attribute counts as
  * bandwidth zero, so a tagged variant always beats an untagged one;
  * ties resolve to the first listed variant (maxByOrNull's rule), which
  * keeps selection deterministic for an unchanged playlist.
@@ -81,6 +82,54 @@ object HlsPlaylist {
             }
         }
         return bestUri
+    }
+
+    /** One master-playlist variant (r233 quality picker). */
+    data class Variant(
+        val uri: String,
+        val bandwidth: Long,
+        val width: Int?,
+        val height: Int?,
+        val codecs: String?,
+    )
+
+    private val resolutionPattern = Regex("""RESOLUTION=(\d+)x(\d+)""")
+    private val codecsPattern = Regex("""CODECS="([^"]+)"""")
+
+    /** Every variant in a master playlist, largest bandwidth
+     *  first; empty when the text is itself a media playlist. */
+    fun variants(masterText: String): List<Variant> {
+        val lines = masterText.lines()
+        val out = mutableListOf<Variant>()
+        var i = 0
+        while (i < lines.size) {
+            val line = lines[i].trim()
+            if (line.startsWith("#EXT-X-STREAM-INF")) {
+                var j = i + 1
+                var uri: String? = null
+                while (j < lines.size) {
+                    val candidate = lines[j].trim()
+                    if (candidate.isEmpty()) { j++; continue }
+                    if (!candidate.startsWith("#")) uri = candidate
+                    break
+                }
+                if (uri != null) {
+                    val res = resolutionPattern.find(line)
+                    out += Variant(
+                        uri = uri,
+                        bandwidth = bandwidthPattern.find(line)
+                            ?.groupValues?.get(1)?.toLongOrNull() ?: 0L,
+                        width = res?.groupValues?.get(1)?.toIntOrNull(),
+                        height = res?.groupValues?.get(2)?.toIntOrNull(),
+                        codecs = codecsPattern.find(line)?.groupValues?.get(1),
+                    )
+                }
+                i = j
+            } else {
+                i++
+            }
+        }
+        return out.sortedByDescending { it.bandwidth }
     }
 
     /**

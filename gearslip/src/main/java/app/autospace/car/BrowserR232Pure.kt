@@ -43,6 +43,7 @@ val BROWSER_SETTINGS_INVENTORY: List<Pair<String, BrowserSettingsCategory>> = li
     "openOnPhone" to BrowserSettingsCategory.THIS_SITE,
     "openInApp" to BrowserSettingsCategory.THIS_SITE,
     "stayHereMemory" to BrowserSettingsCategory.THIS_SITE,
+    "backgroundPlaybackSite" to BrowserSettingsCategory.THIS_SITE,
     // Privacy & blocking
     "etpLevel" to BrowserSettingsCategory.PRIVACY,
     "blockAds" to BrowserSettingsCategory.PRIVACY,
@@ -64,6 +65,7 @@ val BROWSER_SETTINGS_INVENTORY: List<Pair<String, BrowserSettingsCategory>> = li
     "httpsExceptions" to BrowserSettingsCategory.PRIVACY,
     "deleteOnExit" to BrowserSettingsCategory.PRIVACY,
     "clearBrowsingData" to BrowserSettingsCategory.PRIVACY,
+    "siteStorageManager" to BrowserSettingsCategory.PRIVACY,
     // Page & display
     "barPosition" to BrowserSettingsCategory.PAGE,
     "textSize" to BrowserSettingsCategory.PAGE,
@@ -79,6 +81,7 @@ val BROWSER_SETTINGS_INVENTORY: List<Pair<String, BrowserSettingsCategory>> = li
     "readerFont" to BrowserSettingsCategory.PAGE,
     "readerFontSize" to BrowserSettingsCategory.PAGE,
     "readerLineSpacing" to BrowserSettingsCategory.PAGE,
+    "backgroundPlaybackSites" to BrowserSettingsCategory.PAGE,
     // Downloads
     "segmentedDownloads" to BrowserSettingsCategory.DOWNLOADS,
     "wifiOnlyDownloads" to BrowserSettingsCategory.DOWNLOADS,
