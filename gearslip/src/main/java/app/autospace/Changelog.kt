@@ -16,6 +16,12 @@ object Changelog {
 
     val releases = listOf(
         Release(
+            189, "0.5.0-beta.21",
+            listOf(
+                "Browser follow-up on the new Gecko engine: the video pop-up button honors per-site opt-outs, filter lists re-apply the moment they finish updating, session-only cookies and DOM-storage-off apply when you leave the browser, library save-a-copy and video import use the real file picker, and media handed to the player carries its cookies.",
+            ),
+        ),
+        Release(
             188, "0.5.0-beta.20",
             listOf(
                 "The browser has a new engine: Firefox's Gecko engine (the same one Notscape Pioneer uses) replaces the system WebView outright. Sites that would not work before should work now. Tabs, private tabs, bookmarks, history, downloads, the car keyboard, ad blocking and the media finder all carry over, and uBlock Origin can be installed from browser settings. Your bookmarks and history are kept; website logins start fresh, because the old engine's cookies cannot move. The app is much larger now — that is the engine.",

@@ -134,6 +134,14 @@
         <action android:name="android.intent.action.VIEW" />
         <data android:scheme="market" />
     </intent>
+    <!-- r230: the GeckoView AAR merges a VIEW + DEFAULT + mimeType */*
+         queries intent; the standing rule is exactly three VIEW
+         intents (http/https/market, r183/r184), so it is removed. -->
+    <intent tools:node="remove">
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:mimeType="*/*" />
+    </intent>
     <!-- Templated apps are invisible to us without this, and the catalog comes back empty. -->
     <intent>
         <action android:name="androidx.car.app.CarAppService" />

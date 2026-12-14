@@ -1005,13 +1005,19 @@ object GeckoBrowser {
                         JSONObject().put("muted", BrowserStore.autoplayMuted(mode)) as Any
                     )
                 }
-                "video-popup-query" -> GeckoResult.fromValue(
-                    JSONObject().apply {
-                        put("type", "video-popup-off")
-                        put("off", false)
-                        put("showButton", true)
-                    } as Any
-                )
+                "video-popup-query" -> {
+                    val ctx = appContext
+                    val popupHost = message.optString("host").lowercase()
+                    val off = ctx != null && popupHost.isNotBlank() &&
+                        BrowserStore.isVideoPopupOff(ctx, popupHost)
+                    GeckoResult.fromValue(
+                        JSONObject().apply {
+                            put("type", "video-popup-off")
+                            put("off", off)
+                            put("showButton", !off)
+                        } as Any
+                    )
+                }
                 "video-popup-tap" -> {
                     tab?.let {
                         mainHandler.post {

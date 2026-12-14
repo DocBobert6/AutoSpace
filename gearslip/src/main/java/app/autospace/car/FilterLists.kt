@@ -351,6 +351,9 @@ object FilterLists {
         ruleCountFlow.value = data.hosts.size +
             data.scoped.values.sumOf { it.size }
         if (newest > 0) updatedAtFlow.value = newest
+        // r230: lists landing re-push the compiled set to the Gecko
+        // probe background script (no-op before the runtime exists).
+        GeckoBrowser.syncBlocking()
     }
 
     private fun loadFromDisk(context: Context) {

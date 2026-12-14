@@ -246,6 +246,23 @@ fun WebApp(content: String) {
         GeckoBrowser.load(tab, BrowserSearch.navigateUrl(context, url))
     }
 
+    fun handOffMedia(tab: GeckoBrowser.GeckoTab, item: FoundMedia, popOut: Boolean) {
+        PlayerNet.referer = tab.url.value
+        CookieBridge.request(item.url) { cookie ->
+            PlayerNet.cookieOverride =
+                if (cookie != null) mapOf(item.url to cookie) else emptyMap()
+            val urls = tab.foundMedia.map { it.url }
+            val titles = tab.foundMedia.map { it.title }
+            val index = tab.foundMedia.indexOf(item).coerceAtLeast(0)
+            if (popOut) {
+                MiniVideoState.popOut(urls, titles, index, tab.isPrivate)
+                navigator.home()
+            } else {
+                navigator.videoPlayer(urls, titles, index, tab.isPrivate)
+            }
+        }
+    }
+
     fun startDownload(
         tab: GeckoBrowser.GeckoTab,
         url: String,
@@ -334,6 +351,19 @@ fun WebApp(content: String) {
             FilterLists.flushBlockedHistory(context)
             if (BrowserStore.deleteOnExit(context)) {
                 GeckoBrowser.clearData(deleteOnExitSelection())
+            } else {
+                // r230: session-only cookies and DOM-storage-off apply
+                // at the session boundary (GeckoView exposes no live
+                // toggle for either).
+                GeckoBrowser.clearData(
+                    ClearSelection(
+                        history = false,
+                        cookies = BrowserStore.sessionOnlyCookies(context),
+                        cache = false,
+                        siteData = !BrowserStore.domStorageEnabled(context),
+                        tabs = false,
+                    )
+                )
             }
             GeckoBrowser.closeAllTabs()
             BrowserImmersiveState.exit()
@@ -357,6 +387,43 @@ fun WebApp(content: String) {
         ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
         GeckoBrowser.fileAsk.value?.answer?.invoke(uris.takeIf { it.isNotEmpty() })
+    }
+    var pendingSaveCopy by remember {
+        mutableStateOf<BrowserStore.DownloadRecord?>(null)
+    }
+    val saveCopyLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("*/*"),
+    ) { uri ->
+        val record = pendingSaveCopy
+        pendingSaveCopy = null
+        if (uri != null && record != null) {
+            val (decision, source) = BrowserDownloads.librarySource(context, record)
+            notice = if (decision == BrowserDownloads.LibraryResult.READY && source != null) {
+                runCatching {
+                    context.contentResolver.openInputStream(Uri.parse(source))?.use { input ->
+                        context.contentResolver.openOutputStream(uri)?.use { output ->
+                            input.copyTo(output)
+                        } ?: error("no output stream")
+                    } ?: error("no input stream")
+                    "Copy saved"
+                }.getOrElse { "Copy failed" }
+            } else {
+                "That download is not ready to copy"
+            }
+        }
+    }
+    val importVideoLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val uri = result.data?.data
+        if (uri != null) {
+            notice = when (val outcome = VideoImport.importFromUri(context, uri)) {
+                is VideoImportResult.Added -> "Added to the offline library"
+                is VideoImportResult.Refused -> outcome.reason
+                is VideoImportResult.Failed -> outcome.reason
+            }
+            refreshTick++
+        }
     }
     val fileAsk = GeckoBrowser.fileAsk.value
     LaunchedEffect(fileAsk) {
@@ -807,8 +874,9 @@ fun WebApp(content: String) {
                 BrowserDownloads.shareDownload(context, record)
             },
             onSaveLibraryCopy = { record ->
-                notice = "Save a copy from the phone Downloads folder"
-                GearslipLog.i("browser: save-copy asked for ${record.fileName}")
+                pendingSaveCopy = record
+                runCatching { saveCopyLauncher.launch(record.fileName) }
+                    .onFailure { notice = "No file picker available" }
             },
             onDeleteLibrary = { record ->
                 BrowserDownloads.deleteDownload(context, record); refreshTick++
@@ -825,7 +893,10 @@ fun WebApp(content: String) {
             onCancelLibrary = { record ->
                 BrowserDownloads.deleteDownload(context, record); refreshTick++
             },
-            onImportLibrary = { notice = "Import runs from the phone file picker" },
+            onImportLibrary = {
+                runCatching { importVideoLauncher.launch(VideoImport.pickIntent()) }
+                    .onFailure { notice = "No file picker available" }
+            },
             newsstand = BrowserStore.newsstand(context),
             onOpenNewsstand = { record ->
                 listsSection = null
@@ -845,25 +916,12 @@ fun WebApp(content: String) {
             items = tab.foundMedia.toList(),
             onOpen = { item ->
                 mediaOpen = false
-                PlayerNet.referer = tab.url.value
-                navigator.videoPlayer(
-                    tab.foundMedia.map { it.url },
-                    tab.foundMedia.map { it.title },
-                    tab.foundMedia.indexOf(item).coerceAtLeast(0),
-                    tab.isPrivate,
-                )
+                handOffMedia(tab, item, popOut = false)
             },
             onClose = { mediaOpen = false },
             onPopOut = { item ->
                 mediaOpen = false
-                PlayerNet.referer = tab.url.value
-                MiniVideoState.popOut(
-                    tab.foundMedia.map { it.url },
-                    tab.foundMedia.map { it.title },
-                    tab.foundMedia.indexOf(item).coerceAtLeast(0),
-                    tab.isPrivate,
-                )
-                navigator.home()
+                handOffMedia(tab, item, popOut = true)
             },
             onDownload = { item ->
                 mediaOpen = false
