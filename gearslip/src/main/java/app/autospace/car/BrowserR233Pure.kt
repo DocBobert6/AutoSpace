@@ -372,7 +372,12 @@ fun filterDashManifest(mpdText: String, bandwidth: Long, manifestUrl: String): S
     if (!matched) return mpdText
     val base = manifestUrl.substringBefore('?').substringBefore('#')
         .substringBeforeLast('/', "")
-    if (base.isBlank() || narrowed.contains("<BaseURL", ignoreCase = true)) {
+    // Only an MPD-level BaseURL counts; representations carry
+    // their own, and those resolve against the inserted one.
+    if (base.isBlank() || Regex(
+            """<MPD\b[^>]*>\s*<BaseURL""", RegexOption.IGNORE_CASE,
+        ).containsMatchIn(narrowed)
+    ) {
         return narrowed
     }
     val mpdTag = Regex("""<MPD\b[^>]*>""", RegexOption.IGNORE_CASE).find(narrowed)
