@@ -214,15 +214,15 @@ class BrowserR232Test {
             "https://x.example.com/v.mp4",
             mediaUnderTransparentOverlay(
                 listOf(
-                    HitStackEntry("div", transparent = true),
-                    HitStackEntry("div", transparent = true),
+                    HitStackEntry("div", transparent = true, mediaUrl = null),
+                    HitStackEntry("div", transparent = true, mediaUrl = null),
                     video,
                 ),
             ),
         )
         assertNull(
             mediaUnderTransparentOverlay(
-                listOf(HitStackEntry("div", transparent = false), video),
+                listOf(HitStackEntry("div", transparent = false, mediaUrl = null), video),
             ),
         )
         assertNull(
