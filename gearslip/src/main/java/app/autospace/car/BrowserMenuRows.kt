@@ -19,6 +19,7 @@ object BrowserMenuRows {
     const val NEW_PRIVATE_TAB = "newPrivateTab"
     const val RELOAD = "reload"
     const val SHARE_PAGE = "sharePage"
+    const val COPY_URL = "copyUrl"
     const val BOOKMARK = "bookmark"
     const val PIN = "pin"
     const val READ_ARTICLE = "readArticle"
@@ -35,6 +36,7 @@ object BrowserMenuRows {
         NEW_PRIVATE_TAB to "New private tab",
         RELOAD to "Reload",
         SHARE_PAGE to "Share page",
+        COPY_URL to "Copy page URL",
         BOOKMARK to "Bookmark this page",
         PIN to "Pin to start page",
         READ_ARTICLE to "Read this article",

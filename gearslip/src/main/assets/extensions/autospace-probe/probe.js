@@ -232,6 +232,8 @@
         // live by the app (the script also asks for both on
         // load, below).
         if (msg && msg.type === "reduced-motion") applyReducedMotion(!!msg.on);
+        if (msg && msg.type === "force-zoom") applyForceZoom(!!msg.on);
+        if (msg && msg.type === "video-popup-refresh") queryVideoPopup();
         if (msg && msg.type === "autoplay-muted") applyAutoplayMuted(!!msg.muted);
         // alpha.10: Save offline — the app asks for this
         // page's HTML over the port; the script answers with
@@ -354,12 +356,134 @@
     }, true);
   });
 
+  /* r232: force zoom. The app pref (forceUserScalableEnabled)
+   * is the main lever; this rewrites the viewport meta the
+   * same way the pure helper forceZoomViewportContent does —
+   * drop maximum-scale / minimum-scale / user-scalable and
+   * append user-scalable=yes — plus a touch-action rule so
+   * pinch reaches the browser. A page that re-asserts its
+   * viewport from script can re-lock until reload; the
+   * runtime pref still applies. */
+  var forceZoomOriginal = null;
+  function applyForceZoom(on) {
+    try {
+      var meta = document.querySelector('meta[name="viewport"]');
+      if (on) {
+        if (meta && forceZoomOriginal === null) {
+          forceZoomOriginal = meta.getAttribute("content") || "";
+        }
+        if (!meta) {
+          meta = document.createElement("meta");
+          meta.setAttribute("name", "viewport");
+          (document.head || document.documentElement).appendChild(meta);
+          forceZoomOriginal = "";
+        }
+        var parts = (meta.getAttribute("content") || "")
+          .split(",").map(function (x) { return x.trim(); })
+          .filter(function (x) {
+            var key = x.split("=")[0].trim().toLowerCase();
+            return x && key !== "maximum-scale" &&
+              key !== "minimum-scale" && key !== "user-scalable";
+          });
+        parts.push("user-scalable=yes");
+        meta.setAttribute("content", parts.join(", "));
+        var st = document.getElementById("autospace-force-zoom");
+        if (!st) {
+          st = document.createElement("style");
+          st.id = "autospace-force-zoom";
+          st.textContent = "html{touch-action:pan-x pan-y pinch-zoom!important}";
+          (document.head || document.documentElement).appendChild(st);
+        }
+      } else {
+        if (meta && forceZoomOriginal !== null) {
+          meta.setAttribute("content", forceZoomOriginal);
+        }
+        forceZoomOriginal = null;
+        var old = document.getElementById("autospace-force-zoom");
+        if (old) old.remove();
+      }
+    } catch (e) { /* best-effort */ }
+  }
+
+  /* r232: overlay-penetrating long-press media. On a
+   * contextmenu (the long-press), hit-test the full stack
+   * under the finger with elementsFromPoint and walk down
+   * through transparent overlays — a click-catcher or
+   * gradient over a player no longer hides the video.
+   * The first video/audio with a real http(s) source is
+   * reported only when everything above it is transparent
+   * (no painted background, or fully faded); an opaque
+   * card over the player correctly blocks the pick. The
+   * event is never prevented: Gecko's own context menu
+   * (link/image) still arrives, and the app merges both
+   * into one sheet. Blob/MSE sources get no rows. */
+  function stackEntryTransparent(el) {
+    try {
+      var cs = window.getComputedStyle(el);
+      if (!cs) return true;
+      if (parseFloat(cs.opacity || "1") === 0) return true;
+      var bg = cs.backgroundColor || "";
+      if (!bg || bg === "transparent") return true;
+      var m = bg.match(/rgba?\(([^)]+)\)/);
+      if (m) {
+        var parts = m[1].split(",").map(function (x) {
+          return parseFloat(x.trim());
+        });
+        if (parts.length >= 4 && parts[3] === 0) return true;
+      }
+      return false;
+    } catch (e) { return true; }
+  }
+  function mediaSrcOf(el) {
+    try {
+      var src = el.currentSrc || el.src || "";
+      if (!src) {
+        var source = el.querySelector ? el.querySelector("source") : null;
+        if (source) src = source.src || "";
+      }
+      if (!src) return null;
+      src = new URL(src, document.baseURI).href;
+      if (src.indexOf("http://") !== 0 && src.indexOf("https://") !== 0) {
+        return null;
+      }
+      return src;
+    } catch (e) { return null; }
+  }
+  document.addEventListener("contextmenu", function (e) {
+    try {
+      if (!IS_TOP_FRAME) return;
+      var stack = document.elementsFromPoint(e.clientX, e.clientY) || [];
+      for (var i = 0; i < stack.length; i++) {
+        var el = stack[i];
+        var tag = (el.tagName || "").toLowerCase();
+        if (tag === "video" || tag === "audio") {
+          var src = mediaSrcOf(el);
+          if (!src) return;
+          browser.runtime.sendNativeMessage("autospace", {
+            type: "longpress-media", url: src, kind: tag
+          }).catch(function () { /* shell not listening */ });
+          return;
+        }
+        if (!stackEntryTransparent(el)) return;
+      }
+    } catch (err) { /* the page keeps its own menu */ }
+  }, true);
+
+  function queryVideoPopup() {
+    try {
+      if (window.__nsQueryVideoPopup) window.__nsQueryVideoPopup();
+    } catch (e) { /* best-effort */ }
+  }
+
   function queryPrivacy() {
     try {
       browser.runtime.sendNativeMessage("autospace", { type: "privacy-query" })
         .then(function (reply) {
           if (reply && typeof reply.reducedMotion === "boolean") {
             applyReducedMotion(reply.reducedMotion);
+          }
+          if (reply && typeof reply.forceZoom === "boolean") {
+            applyForceZoom(reply.forceZoom);
           }
         })
         .catch(function () { /* default: motion on */ });
@@ -517,20 +641,25 @@
       // older build carries no showButton — the button stays
       // on, as before.
       window.__nsVideoPopupButton = true;
-      try {
-        browser.runtime.sendNativeMessage("autospace", {
-          type: "video-popup-query",
-          host: location.hostname || ""
-        }).then(function (reply) {
-          if (reply && typeof reply.off === "boolean") {
-            window.__nsVideoPopupOff = reply.off;
-          }
-          if (reply && typeof reply.showButton === "boolean") {
-            window.__nsVideoPopupButton = reply.showButton;
-          }
-          if (reply) place();
-        }).catch(function () { /* opt-out unknown — button stays */ });
-      } catch (e) { /* native bridge not ready */ }
+      window.__nsQueryVideoPopup = function () {
+        try {
+          browser.runtime.sendNativeMessage("autospace", {
+            type: "video-popup-query",
+            host: location.hostname || ""
+          }).then(function (reply) {
+            if (reply && typeof reply.off === "boolean") {
+              window.__nsVideoPopupOff = reply.off;
+            }
+            if (reply && typeof reply.showButton === "boolean") {
+              window.__nsVideoPopupButton = reply.showButton;
+            }
+            if (reply && window.__nsVideoPopupPlace) {
+              window.__nsVideoPopupPlace();
+            }
+          }).catch(function () { /* opt-out unknown — button stays */ });
+        } catch (e) { /* native bridge not ready */ }
+      };
+      window.__nsQueryVideoPopup();
       var btn = null;
       var curUrl = null;
       var curVideo = null;
@@ -727,6 +856,7 @@
           sendLongPress(src, e.target);
         } catch (err) { /* the page keeps its own menu */ }
       }, true);
+      window.__nsVideoPopupPlace = place;
       place();
     } catch (e) { /* a locked-down page simply never shows the button */ }
   }

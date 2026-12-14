@@ -16,6 +16,12 @@ object Changelog {
 
     val releases = listOf(
         Release(
+            191, "0.5.0-beta.23",
+            listOf(
+                "The browser chrome now matches the rest of AutoSpace in every style, light and dark: address bar, tabs, start page, menu, lists, prompts, reader, and find bar all use the same controls. Browser settings are organized into category pages — This site, Privacy & blocking, Page & display, Downloads, Search, Library, and Browser — with every setting kept. New: tracking-protection level (Strict, Basic, or Off), AMP links open as the real page, Copy page URL in the menu, Google Search Fixer can be installed like uBlock Origin, force zoom and reduced motion options, a global switch for the video pop-up button, your own filter-list address, sites can stop asking about outside apps, pages no longer flash white while loading, bookmarks import and export as a file, and long-pressing a video under a clear overlay finds the video.",
+            ),
+        ),
+        Release(
             190, "0.5.0-beta.22",
             listOf(
                 "The browser keyboard now opens reliably: password boxes (typed masked, never shown), date and time fields, fields inside embedded frames, and custom search boxes all bring it up, and tapping a field again after dismissing the keyboard reopens it. Video handed to the player pauses in the page and starts where it left off. Fullscreen page video with a direct playable address opens in the AutoSpace player and returns to the page where you stopped; other fullscreen video fits the picture with its controls on the picture. While navigation is running, a small navigation card floats over fullscreen video — drag it while parked, tap it to open maps.",

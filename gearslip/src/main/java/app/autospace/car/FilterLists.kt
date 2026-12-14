@@ -58,6 +58,10 @@ object FilterLists {
         // r197 (adblock A2): which category this list's rules
         // count as — Mariner's categoryForList by list index.
         val category: Int = FilterEngine.CAT_ADS,
+        // r232: the driver's own list may be small; the built-in
+        // lists keep their large-file sanity floor. Last, so the
+        // built-in positional category arguments never shift.
+        val isCustom: Boolean = false,
     )
 
     private val sources = listOf(
@@ -103,6 +107,22 @@ object FilterLists {
             "adguard-base.txt", false,
         ),
     )
+
+    /**
+     * r232: the built-in set plus the driver's custom filter-list
+     * URL when one is stored and valid. The custom list caches as
+     * custom.txt, parses as ABP syntax in the ads category, and
+     * rides the same download, rollback, and refresh path.
+     */
+    private fun sourcesFor(context: Context): List<FilterListSource> {
+        val custom = BrowserStore.customFilterListUrl(context)
+        if (!customFilterListUrlValid(custom)) return sources
+        return sources + FilterListSource(
+            custom, "custom.txt", false,
+            isCustom = true,
+            category = FilterEngine.CAT_ADS,
+        )
+    }
 
     private const val STALE_MS = 24L * 3600 * 1000
 
@@ -186,7 +206,7 @@ object FilterLists {
         Thread {
             loadFromDisk(appCtx)
             val d = dir(appCtx)
-            val missing = sources.any { !File(d, it.fileName).exists() }
+            val missing = sourcesFor(appCtx).any { !File(d, it.fileName).exists() }
             val stale = updatedAtFlow.value == 0L ||
                 System.currentTimeMillis() - updatedAtFlow.value > STALE_MS
             if (stale || missing) refresh(appCtx)
@@ -197,6 +217,16 @@ object FilterLists {
     fun refreshAsync(context: Context) {
         val appCtx = context.applicationContext
         Thread { refresh(appCtx) }.start()
+    }
+
+    /**
+     * r232: re-parse the disk cache without downloading — used when
+     * the custom filter-list URL is cleared, so its rules leave the
+     * live set at once instead of lingering until the next refresh.
+     */
+    fun reloadFromDiskAsync(context: Context) {
+        val appCtx = context.applicationContext
+        Thread { loadFromDisk(appCtx) }.start()
     }
 
     /** Re-reads the driver's own rules from BrowserStore into the
@@ -360,7 +390,7 @@ object FilterLists {
         val d = dir(context)
         val total = FilterData()
         var newest = 0L
-        for (src in sources) {
+        for (src in sourcesFor(context)) {
             val f = File(d, src.fileName)
             val bak = File(d, src.fileName + ".bak")
             val srcFile = when {
@@ -407,7 +437,7 @@ object FilterLists {
         try {
             val d = dir(context)
             var ok = false
-            for (src in sources) {
+            for (src in sourcesFor(context)) {
                 runCatching {
                     val conn = URL(src.url).openConnection() as HttpURLConnection
                     conn.connectTimeout = 20_000
@@ -420,10 +450,17 @@ object FilterLists {
                     // Per-format sanity: a captive-portal HTML page
                     // or an error body must not replace a good list
                     // on disk.
-                    val sane = text.length > 50_000 && when {
-                        src.isHostsFormat -> text.contains("0.0.0.0")
-                        else -> text.contains("||") &&
-                            !text.trimStart().startsWith("<")
+                    val sane = if (src.isCustom) {
+                        // A personal list can be a handful of rules;
+                        // it must still not be an HTML error page,
+                        // and the parse below must find real rules.
+                        text.isNotBlank() && !text.trimStart().startsWith("<")
+                    } else {
+                        text.length > 50_000 && when {
+                            src.isHostsFormat -> text.contains("0.0.0.0")
+                            else -> text.contains("||") &&
+                                !text.trimStart().startsWith("<")
+                        }
                     }
                     if (!sane) return@runCatching
                     // Validate-and-rollback: parse the candidate

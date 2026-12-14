@@ -1404,5 +1404,90 @@ object BrowserStore {
             encodeSiteHostSet(siteHostsWith(fullscreenTakeoverOffHosts(context), key, off)),
         )
     }
+
+    // ---- r232 small adds ----
+    // New keys only; no existing key, default, or behavior moves.
+    // ETP level: Strict stays the default (it was hardcoded).
+    // De-AMP defaults on, as in Pioneer. Force zoom and reduced
+    // motion default off. The global video pop-up button defaults
+    // on, matching the per-host opt-out's absent-means-show rule.
+
+    private const val KEY_ETP_LEVEL = "browser_etp_level"
+    private const val KEY_DE_AMP = "browser_de_amp"
+    private const val KEY_FORCE_ZOOM = "browser_force_zoom"
+    private const val KEY_REDUCED_MOTION = "browser_reduced_motion"
+    private const val KEY_VIDEO_POPUP_GLOBAL = "browser_video_popup_global"
+    private const val KEY_CUSTOM_FILTER_LIST = "browser_custom_filter_list"
+    private const val KEY_STAY_HERE_HOSTS = "browser_stay_here_hosts"
+
+    fun etpLevel(context: Context): String =
+        etpLevelFromStored(AppSettings.getString(context, KEY_ETP_LEVEL, "strict"))
+
+    fun setEtpLevel(context: Context, level: String) {
+        AppSettings.putString(context, KEY_ETP_LEVEL, etpLevelFromStored(level))
+    }
+
+    fun deAmpEnabled(context: Context): Boolean =
+        AppSettings.getString(context, KEY_DE_AMP, "true") != "false"
+
+    fun setDeAmpEnabled(context: Context, on: Boolean) {
+        AppSettings.putString(context, KEY_DE_AMP, on.toString())
+    }
+
+    fun forceZoomEnabled(context: Context): Boolean =
+        AppSettings.getString(context, KEY_FORCE_ZOOM, "false") == "true"
+
+    fun setForceZoomEnabled(context: Context, on: Boolean) {
+        AppSettings.putString(context, KEY_FORCE_ZOOM, on.toString())
+    }
+
+    fun reducedMotionEnabled(context: Context): Boolean =
+        AppSettings.getString(context, KEY_REDUCED_MOTION, "false") == "true"
+
+    fun setReducedMotionEnabled(context: Context, on: Boolean) {
+        AppSettings.putString(context, KEY_REDUCED_MOTION, on.toString())
+    }
+
+    fun videoPopupGlobalEnabled(context: Context): Boolean =
+        AppSettings.getString(context, KEY_VIDEO_POPUP_GLOBAL, "true") != "false"
+
+    fun setVideoPopupGlobalEnabled(context: Context, on: Boolean) {
+        AppSettings.putString(context, KEY_VIDEO_POPUP_GLOBAL, on.toString())
+    }
+
+    fun customFilterListUrl(context: Context): String =
+        AppSettings.getString(context, KEY_CUSTOM_FILTER_LIST, "")
+
+    fun setCustomFilterListUrl(context: Context, url: String) {
+        AppSettings.putString(context, KEY_CUSTOM_FILTER_LIST, url.trim())
+    }
+
+    fun stayHereHosts(context: Context): Set<String> =
+        decodeSiteHostSet(AppSettings.getString(context, KEY_STAY_HERE_HOSTS, ""))
+
+    fun isStayHereHost(context: Context, host: String): Boolean =
+        isSiteHostIn(stayHereHosts(context), host)
+
+    /** Remember (or forget) that external links from [host] stay here. */
+    fun setStayHereHost(context: Context, host: String, remembered: Boolean) {
+        val key = host.lowercase()
+        if (key.isBlank()) return
+        AppSettings.putString(
+            context,
+            KEY_STAY_HERE_HOSTS,
+            encodeSiteHostSet(siteHostsWith(stayHereHosts(context), key, remembered)),
+        )
+    }
+
+    /**
+     * Merge imported bookmarks into the stored list, deduped by
+     * URL, existing entries first. Returns how many were added.
+     */
+    fun importBookmarks(context: Context, imported: List<SavedPage>): Int {
+        val existing = bookmarks(context)
+        val merged = mergeImportedBookmarks(existing, imported, MAX_BOOKMARKS)
+        if (merged.size != existing.size) writeTitled(context, KEY_BOOKMARKS, merged)
+        return merged.size - existing.size
+    }
 }
 

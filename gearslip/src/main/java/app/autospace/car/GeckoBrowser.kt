@@ -52,6 +52,11 @@ object GeckoBrowser {
     const val UBLOCK_ID = "uBlock0@raymondhill.net"
     private const val UBLOCK_AMO_URL =
         "https://addons.mozilla.org/firefox/downloads/latest/ublock-origin/latest.xpi"
+    // r232: second approved extension, same prompt path as uBlock,
+    // never auto-approved (Pioneer's approved list, by name only).
+    const val SEARCH_FIXER_ID = "{abea9bb3-7bd0-48bc-88b1-39f0560744d6}"
+    private const val SEARCH_FIXER_AMO_URL =
+        "https://addons.mozilla.org/firefox/downloads/latest/google-search-fixer-refreshed/latest.xpi"
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var runtime: GeckoRuntime? = null
@@ -66,6 +71,9 @@ object GeckoBrowser {
     /** uBlock Origin state line for settings ("not installed", "installed 1.x", …). */
     val uBlockState = mutableStateOf("not installed")
 
+    /** Google Search Fixer Refreshed state, same vocabulary. */
+    val searchFixerState = mutableStateOf("not installed")
+
     /** True once the probe background script has connected. */
     val probeAlive = mutableStateOf(false)
 
@@ -73,6 +81,8 @@ object GeckoBrowser {
     var onNavigate: ((GeckoTab, String, String) -> Unit)? = null
     var onDownload: ((GeckoTab, String, String?, String?) -> Unit)? = null
     var onLongPress: ((GeckoTab, String?, String?) -> Unit)? = null
+    /** r232: media found under a transparent overlay at long press. */
+    var onLongPressMedia: ((GeckoTab, String, String) -> Unit)? = null
     var onPopupBlocked: ((String) -> Unit)? = null
     var onExternalScheme: ((String) -> Unit)? = null
     var onHttpsWarn: ((GeckoTab, String) -> Unit)? = null
@@ -178,7 +188,7 @@ object GeckoBrowser {
         val settings = GeckoRuntimeSettings.Builder()
             .contentBlocking(
                 ContentBlocking.Settings.Builder()
-                    .enhancedTrackingProtectionLevel(ContentBlocking.EtpLevel.STRICT)
+                    .enhancedTrackingProtectionLevel(etpLevelFor(BrowserStore.etpLevel(ctx)))
                     .cookieBehavior(cookieBehavior(ctx))
                     .build()
             )
@@ -186,11 +196,15 @@ object GeckoBrowser {
             // force-darkened to match the car theme.
             .preferredColorScheme(GeckoRuntimeSettings.COLOR_SCHEME_SYSTEM)
             .globalPrivacyControlEnabled(BrowserStore.gpcEnabled(ctx))
+            // r232: force zoom overrides a site zoom lock at the
+            // runtime level; the probe CSS half rewrites the
+            // viewport meta for pages already open.
+            .forceUserScalableEnabled(BrowserStore.forceZoomEnabled(ctx))
             .build()
         val rt = GeckoRuntime.create(ctx, settings)
         runtime = rt
         installProbe(rt)
-        refreshUBlockState(rt)
+        refreshExtensionStates(rt)
         log("runtime created (GeckoView 160 pin)")
         return rt
     }
@@ -212,6 +226,66 @@ object GeckoBrowser {
         runCatching {
             rt.settings.contentBlocking.setCookieBehavior(cookieBehavior(context))
             rt.settings.globalPrivacyControl = BrowserStore.gpcEnabled(context)
+        }
+    }
+
+    private fun etpLevelFor(level: String): Int = when (etpLevelFromStored(level)) {
+        "basic" -> ContentBlocking.EtpLevel.DEFAULT
+        "off" -> ContentBlocking.EtpLevel.NONE
+        else -> ContentBlocking.EtpLevel.STRICT
+    }
+
+    /**
+     * r232: ETP level, applied live to the runtime. Cookie behavior
+     * is re-applied first so a cookies-off choice survives the
+     * change; the active tab reloads so the new level governs the
+     * page on screen, not just the next navigation.
+     */
+    fun applyEtpLevel(context: Context) {
+        val rt = runtime ?: return
+        runCatching {
+            applyPrivacySettings(context)
+            rt.settings.contentBlocking.setEnhancedTrackingProtectionLevel(
+                etpLevelFor(BrowserStore.etpLevel(context)),
+            )
+        }
+        tabs.firstOrNull { it.id == activeTabId }
+            ?.takeIf { it.url.value.startsWith("http") }
+            ?.let { reload(it) }
+    }
+
+    /** r232: force zoom live — runtime pref plus probe CSS push. */
+    fun applyForceZoom(context: Context) {
+        val on = BrowserStore.forceZoomEnabled(context)
+        runCatching { runtime?.settings?.forceUserScalableEnabled = on }
+        tabs.forEach { tab ->
+            postToTab(tab, JSONObject().apply {
+                put("type", "force-zoom")
+                put("on", on)
+            })
+        }
+    }
+
+    /** r232: reduced motion live — pushed to every open tab; the
+     *  probe also asks on load (privacy-query), so a missed push
+     *  is not fatal. */
+    /** r232: re-ask the video pop-up state in every open tab, so
+     *  the global switch and per-site opt-out apply live. */
+    fun pushVideoPopup() {
+        tabs.forEach { tab ->
+            postToTab(tab, JSONObject().apply {
+                put("type", "video-popup-refresh")
+            })
+        }
+    }
+
+    fun applyReducedMotion(context: Context) {
+        val on = BrowserStore.reducedMotionEnabled(context)
+        tabs.forEach { tab ->
+            postToTab(tab, JSONObject().apply {
+                put("type", "reduced-motion")
+                put("on", on)
+            })
         }
     }
 
@@ -311,7 +385,11 @@ object GeckoBrowser {
             tab.session.setActive(true)
             tab.session.setFocused(true)
         }
-        tab.session.loadUri(url)
+        // r232: De-AMP at navigation time, every app-driven load.
+        val target = appContext?.let {
+            deAmpIfEnabled(url, BrowserStore.deAmpEnabled(it))
+        } ?: url
+        tab.session.loadUri(target)
     }
 
     fun reload(tab: GeckoTab) = runCatching { tab.session.reload() }.let { }
@@ -531,6 +609,15 @@ object GeckoBrowser {
                     (u.startsWith("http://") || u.startsWith("https://"))
                 ) {
                     val context = ctx ?: return null
+                    // r232: De-AMP — an AMP link loads its canonical
+                    // page instead; the AMP page is never fetched.
+                    if (BrowserStore.deAmpEnabled(context)) {
+                        val canonical = deAmpUrl(u)
+                        if (canonical != null && canonical != u) {
+                            mainHandler.post { load(tab, canonical) }
+                            return GeckoResult.fromValue(AllowOrDeny.DENY)
+                        }
+                    }
                     // HTTPS-only: in-page http loads upgrade or warn.
                     if (BrowserStore.httpsOnly(context) &&
                         !request.isDirectNavigation && u.startsWith("http://")
@@ -1074,9 +1161,21 @@ object GeckoBrowser {
                         JSONObject().put("factor", percent / 100.0) as Any
                     )
                 }
-                "privacy-query" -> GeckoResult.fromValue(
-                    JSONObject().put("reducedMotion", false) as Any
-                )
+                "privacy-query" -> {
+                    val ctx = appContext
+                    GeckoResult.fromValue(
+                        JSONObject().apply {
+                            put(
+                                "reducedMotion",
+                                ctx?.let { BrowserStore.reducedMotionEnabled(it) } ?: false,
+                            )
+                            put(
+                                "forceZoom",
+                                ctx?.let { BrowserStore.forceZoomEnabled(it) } ?: false,
+                            )
+                        } as Any
+                    )
+                }
                 "autoplay-query" -> {
                     val ctx = appContext
                     val mode = ctx?.let { BrowserStore.autoplayMode(it) } ?: "allow"
@@ -1087,8 +1186,13 @@ object GeckoBrowser {
                 "video-popup-query" -> {
                     val ctx = appContext
                     val popupHost = message.optString("host").lowercase()
-                    val off = ctx != null && popupHost.isNotBlank() &&
-                        BrowserStore.isVideoPopupOff(ctx, popupHost)
+                    // r232: the global toggle gates the button
+                    // everywhere; the per-host opt-out still wins
+                    // for its site while the global is on.
+                    val off = ctx == null ||
+                        !BrowserStore.videoPopupGlobalEnabled(ctx) ||
+                        (popupHost.isNotBlank() &&
+                            BrowserStore.isVideoPopupOff(ctx, popupHost))
                     GeckoResult.fromValue(
                         JSONObject().apply {
                             put("type", "video-popup-off")
@@ -1141,6 +1245,16 @@ object GeckoBrowser {
                             title = message.optString("title"),
                         )
                         mainHandler.post { onFullscreenVideo?.invoke(tab, report) }
+                    }
+                    null
+                }
+                "longpress-media" -> {
+                    // r232: media under a transparent overlay at
+                    // the long-press point (probe hit-test).
+                    val url = message.optString("url")
+                    if (tab != null && url.isNotBlank()) {
+                        val kind = message.optString("kind", "video")
+                        mainHandler.post { onLongPressMedia?.invoke(tab, url, kind) }
                     }
                     null
                 }
@@ -1375,28 +1489,40 @@ object GeckoBrowser {
     }
 
     // ------------------------------------------------------------------
-    // uBlock Origin: install from AMO behind a real prompt, list,
-    // uninstall. Never auto-approved.
+    // Approved extensions (uBlock Origin, Google Search Fixer
+    // Refreshed): install from AMO behind a real prompt, list,
+    // uninstall. Never auto-approved, never a general store.
     // ------------------------------------------------------------------
 
-    fun refreshUBlockState(rt: GeckoRuntime? = runtime) {
+    fun refreshExtensionStates(rt: GeckoRuntime? = runtime) {
         val controller = rt?.webExtensionController ?: return
         runCatching {
             controller.list().accept(
                 { installed ->
-                    val existing = installed?.firstOrNull { it.id == UBLOCK_ID }
-                    uBlockState.value = if (existing != null) {
-                        "installed ${existing.metaData?.version ?: ""}".trim()
-                    } else {
-                        "not installed"
+                    fun stateFor(id: String): String {
+                        val existing = installed?.firstOrNull { it.id == id }
+                        return if (existing != null) {
+                            "installed ${existing.metaData?.version ?: ""}".trim()
+                        } else {
+                            "not installed"
+                        }
                     }
+                    uBlockState.value = stateFor(UBLOCK_ID)
+                    searchFixerState.value = stateFor(SEARCH_FIXER_ID)
                 },
                 { },
             )
         }
     }
 
-    fun installUBlock(context: Context) {
+    fun refreshUBlockState(rt: GeckoRuntime? = runtime) = refreshExtensionStates(rt)
+
+    private fun installApproved(
+        context: Context,
+        displayName: String,
+        amoUrl: String,
+        state: androidx.compose.runtime.MutableState<String>,
+    ) {
         val rt = ensureRuntime(context)
         val controller = rt.webExtensionController
         var declined = false
@@ -1409,7 +1535,7 @@ object GeckoBrowser {
             ): GeckoResult<WebExtension.PermissionPromptResponse> {
                 val result = GeckoResult<WebExtension.PermissionPromptResponse>()
                 extensionAsk.value = ExtensionAsk(
-                    "uBlock Origin", permissions.toList(),
+                    displayName, permissions.toList(),
                 ) { allow ->
                     extensionAsk.value = null
                     if (!allow) declined = true
@@ -1434,43 +1560,48 @@ object GeckoBrowser {
                 dataCollectionPermissions: Array<String>,
             ): GeckoResult<AllowOrDeny> = GeckoResult.fromValue(AllowOrDeny.ALLOW)
         }
-        uBlockState.value = "installing…"
+        state.value = "installing…"
         runCatching {
             controller.install(
-                UBLOCK_AMO_URL,
+                amoUrl,
                 WebExtensionController.INSTALLATION_METHOD_MANAGER,
             ).accept(
                 { ext ->
-                    uBlockState.value =
+                    state.value =
                         "installed ${ext?.metaData?.version ?: ""}".trim()
-                    log("uBlock Origin installed")
+                    log("$displayName installed")
                 },
                 { e ->
-                    uBlockState.value = if (declined) "declined" else "failed: ${e?.message}"
-                    log("uBlock install failed: ${e?.message}")
+                    state.value = if (declined) "declined" else "failed: ${e?.message}"
+                    log("$displayName install failed: ${e?.message}")
                 },
             )
         }.onFailure {
-            uBlockState.value = "failed: ${it.message}"
+            state.value = "failed: ${it.message}"
         }
     }
 
-    fun uninstallUBlock(context: Context) {
+    private fun uninstallApproved(
+        context: Context,
+        displayName: String,
+        id: String,
+        state: androidx.compose.runtime.MutableState<String>,
+    ) {
         val rt = ensureRuntime(context)
         val controller = rt.webExtensionController
         runCatching {
             controller.list().accept(
                 { installed ->
-                    val existing = installed?.firstOrNull { it.id == UBLOCK_ID }
+                    val existing = installed?.firstOrNull { it.id == id }
                     if (existing == null) {
-                        uBlockState.value = "not installed"
+                        state.value = "not installed"
                     } else {
                         controller.uninstall(existing).accept(
                             {
-                                uBlockState.value = "not installed"
-                                log("uBlock Origin uninstalled")
+                                state.value = "not installed"
+                                log("$displayName uninstalled")
                             },
-                            { e -> log("uBlock uninstall failed: ${e?.message}") },
+                            { e -> log("$displayName uninstall failed: ${e?.message}") },
                         )
                     }
                 },
@@ -1478,6 +1609,20 @@ object GeckoBrowser {
             )
         }
     }
+
+    fun installUBlock(context: Context) =
+        installApproved(context, "uBlock Origin", UBLOCK_AMO_URL, uBlockState)
+
+    fun uninstallUBlock(context: Context) =
+        uninstallApproved(context, "uBlock Origin", UBLOCK_ID, uBlockState)
+
+    fun installSearchFixer(context: Context) = installApproved(
+        context, "Google Search Fixer Refreshed", SEARCH_FIXER_AMO_URL, searchFixerState,
+    )
+
+    fun uninstallSearchFixer(context: Context) = uninstallApproved(
+        context, "Google Search Fixer Refreshed", SEARCH_FIXER_ID, searchFixerState,
+    )
 
     // ------------------------------------------------------------------
     // Data clearing (Gecko storage, replacing the WebView sweep)

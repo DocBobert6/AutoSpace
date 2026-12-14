@@ -5,7 +5,6 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,20 +17,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.FullscreenExit
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Tab
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -39,23 +38,25 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.autospace.GearslipLog
 import app.autospace.ProjectedContent
 import app.autospace.car.theme.GsButton
+import app.autospace.car.theme.GsProgressBar
 import app.autospace.car.theme.GsSheetSurface
 import app.autospace.car.theme.GsTone
-import app.autospace.car.theme.frostBar
-import app.autospace.car.theme.gsButtonShape
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.mozilla.geckoview.GeckoView
 
@@ -115,14 +116,19 @@ private fun PageFieldKeyboard(
             else -> fieldFormatHint(field.kind)
         }
         if (hint != null) {
-            Text(
-                hint,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            // r232: the field display above the keyboard is a kit
+            // sheet strip, same row language as the rest of chrome.
+            GsSheetSurface(Modifier.fillMaxWidth()) {
+                Text(
+                    hint,
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         CarKeyboard(
             text = field.value,
@@ -238,6 +244,7 @@ fun WebApp(content: String) {
     var externalSchemeUrl by remember { mutableStateOf<String?>(null) }
     var httpsWarnUrl by remember { mutableStateOf<String?>(null) }
     var longPressTarget by remember { mutableStateOf<Pair<String?, String?>?>(null) }
+    var longPressMedia by remember { mutableStateOf<Pair<String, String>?>(null) }
     var downloadAsk by remember {
         mutableStateOf<Triple<GeckoBrowser.GeckoTab, String, Pair<String?, String?>>?>(null)
     }
@@ -331,6 +338,8 @@ fun WebApp(content: String) {
         navigator.backInterceptor = {
             val current = GeckoBrowser.tabs.firstOrNull { it.id == activeTabId }
             when {
+                // r232: settings Back walks page -> menu -> exit.
+                BrowserSettingsBack.action?.invoke() == true -> true
                 current == null -> false
                 current.fullscreen.value -> {
                     runCatching { current.session.exitFullScreen() }
@@ -372,7 +381,22 @@ fun WebApp(content: String) {
         }
         GeckoBrowser.onLongPress = { _, link, image -> longPressTarget = link to image }
         GeckoBrowser.onPopupBlocked = { url -> popupBlockedUrl = url }
-        GeckoBrowser.onExternalScheme = { url -> externalSchemeUrl = url }
+        GeckoBrowser.onExternalScheme = { url ->
+            // r232: a remembered stay-here host never asks again.
+            val pageHost = GeckoBrowser.tabs
+                .firstOrNull { it.id == activeTabId }
+                ?.let { GeckoBrowser.hostOf(it.url.value) } ?: ""
+            if (externalSchemeAskNeeded(
+                    pageHost, BrowserStore.stayHereHosts(context),
+                )
+            ) {
+                externalSchemeUrl = url
+            }
+        }
+        GeckoBrowser.onLongPressMedia = { _, url, kind ->
+            longPressMedia = url to kind
+            if (longPressTarget == null) longPressTarget = null to null
+        }
         GeckoBrowser.onHttpsWarn = { _, url -> httpsWarnUrl = url }
         GeckoBrowser.onTabCreatedByEngine = { tab -> switchTo(tab) }
         GeckoBrowser.onTabClosedByEngine = { tab ->
@@ -509,6 +533,7 @@ fun WebApp(content: String) {
             GeckoBrowser.onLongPress = null
             GeckoBrowser.onPopupBlocked = null
             GeckoBrowser.onExternalScheme = null
+            GeckoBrowser.onLongPressMedia = null
             GeckoBrowser.onHttpsWarn = null
             GeckoBrowser.onTabCreatedByEngine = null
             GeckoBrowser.onTabClosedByEngine = null
@@ -590,7 +615,7 @@ fun WebApp(content: String) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 BarNavButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", {
                     if (tab.canGoBack.value) GeckoBrowser.goBack(tab)
@@ -601,83 +626,65 @@ fun WebApp(content: String) {
                 BarNavButton(Icons.Filled.Refresh, if (tab.loading.value) "Stop" else "Reload", {
                     if (tab.loading.value) GeckoBrowser.stop(tab) else GeckoBrowser.reload(tab)
                 }, true)
-                Box(
-                    Modifier.weight(1f).height(44.dp)
-                        .frostBar(gsButtonShape(RoundedCornerShape(50)), 6.dp)
-                        .clickable {
-                            addressText = tab.url.value
-                            addressEditing = true
-                        }
-                        .padding(horizontal = 14.dp),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (tab.url.value.startsWith("https://")) {
-                            Icon(
-                                Icons.Filled.Lock, "Secure",
-                                modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Spacer(Modifier.width(6.dp))
-                        }
-                        Text(
-                            when {
-                                tab.isPrivate && tab.isStartPage.value -> "Private tab"
-                                tab.isStartPage.value -> "Search or enter address"
-                                else -> tab.url.value
-                            },
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
-                }
+                AddressPill(
+                    text = when {
+                        tab.isPrivate && tab.isStartPage.value -> "Private tab"
+                        tab.isStartPage.value -> "Search or enter address"
+                        else -> tab.url.value
+                    },
+                    secure = tab.url.value.startsWith("https://"),
+                    privateTab = tab.isPrivate,
+                    onClick = {
+                        addressText = tab.url.value
+                        addressEditing = true
+                    },
+                    modifier = Modifier.weight(1f),
+                )
                 BarNavButton(Icons.Filled.Tab, "Tabs (${tabs.size})", { tabsOpen = true }, true)
                 BarNavButton(Icons.Filled.MoreVert, "Menu", { menuOpen = true }, true)
             }
             if (tab.loading.value) {
-                LinearProgressIndicator(
-                    progress = { tab.progress.intValue / 100f },
-                    modifier = Modifier.fillMaxWidth().height(3.dp),
+                GsProgressBar(
+                    fraction = tab.progress.intValue / 100f,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                    height = 8.dp,
                 )
             }
             if (notice.isNotBlank()) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(notice, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                    Text(
-                        "Dismiss",
-                        Modifier.clickable { notice = "" }.padding(8.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
+                Box(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                    BrowserRow(
+                        title = notice,
+                        value = "Dismiss",
+                        onClick = { notice = "" },
                     )
                 }
             }
             if (popupBlockedUrl != null) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "Popup blocked", Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Text(
-                        "Open",
-                        Modifier.clickable {
+                Box(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                    BrowserRow(
+                        title = "Popup blocked",
+                        description = popupBlockedUrl,
+                        onClick = {
                             val url = popupBlockedUrl
                             popupBlockedUrl = null
                             if (url != null) newTab(tab.isPrivate, url)
-                        }.padding(8.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Text(
-                        "Dismiss",
-                        Modifier.clickable { popupBlockedUrl = null }.padding(8.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
+                        },
+                        trailing = {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                GsButton(
+                                    onClick = {
+                                        val url = popupBlockedUrl
+                                        popupBlockedUrl = null
+                                        if (url != null) newTab(tab.isPrivate, url)
+                                    },
+                                    tone = GsTone.Primary,
+                                ) { Text("Open") }
+                                GsButton(
+                                    onClick = { popupBlockedUrl = null },
+                                    tone = GsTone.Neutral,
+                                ) { Text("Dismiss") }
+                            }
+                        },
                     )
                 }
             }
@@ -686,7 +693,15 @@ fun WebApp(content: String) {
 
     Column(Modifier.fillMaxSize()) {
         if (!barBottom && !fullscreen && !immersive) AddressBar()
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        // r232: no white flash — the page area and the GeckoView
+        // itself wear the chrome surface color while a page loads,
+        // matched to the current style and scheme. The page, once
+        // painted, renders exactly as authored.
+        val chromeSurface = MaterialTheme.colorScheme.surface
+        Box(
+            Modifier.weight(1f).fillMaxWidth()
+                .background(chromeSurface),
+        ) {
             if (tab.isStartPage.value) {
                 BrowserStartPage(
                     pins = remember(refreshTick) { BrowserStore.pins(context) },
@@ -714,10 +729,12 @@ fun WebApp(content: String) {
                 AndroidView(
                     factory = { ctx ->
                         GeckoView(ctx).apply {
+                            setBackgroundColor(chromeSurface.toArgb())
                             runCatching { setSession(tab.session) }
                         }
                     },
                     update = { view ->
+                        view.setBackgroundColor(chromeSurface.toArgb())
                         runCatching {
                             if (view.session !== tab.session) view.setSession(tab.session)
                         }
@@ -725,19 +742,37 @@ fun WebApp(content: String) {
                     modifier = Modifier.fillMaxSize(),
                 )
                 if (tab.loadError.value != null && !tab.loading.value) {
-                    Column(
+                    Box(
                         Modifier.fillMaxSize()
                             .background(MaterialTheme.colorScheme.surface)
                             .padding(24.dp),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            tab.loadError.value ?: "",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        Spacer(Modifier.height(16.dp))
-                        GsButton(onClick = { GeckoBrowser.reload(tab) }) { Text("Reload") }
+                        GsSheetSurface(Modifier.fillMaxWidth()) {
+                            Column(
+                                Modifier.padding(20.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                BrowserSectionHeader("Page did not load")
+                                Text(
+                                    tab.loadError.value ?: "",
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                                if (tab.url.value.isNotBlank()) {
+                                    Text(
+                                        tab.url.value,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                GsButton(
+                                    onClick = { GeckoBrowser.reload(tab) },
+                                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                                ) { Text("Reload") }
+                            }
+                        }
                     }
                 }
             }
@@ -755,7 +790,11 @@ fun WebApp(content: String) {
             }
             if (tab.foundMedia.isNotEmpty() && !fullscreen) {
                 Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.BottomEnd) {
-                    GsButton(onClick = { mediaOpen = true }, tone = GsTone.Primary) {
+                    GsButton(
+                        onClick = { mediaOpen = true },
+                        tone = GsTone.Primary,
+                        modifier = Modifier.height(52.dp),
+                    ) {
                         Icon(
                             Icons.Filled.PictureInPictureAlt, null,
                             modifier = Modifier.size(20.dp),
@@ -813,31 +852,45 @@ fun WebApp(content: String) {
             )
         }
         if (findOpen) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    if (tab.findCount.intValue > 0) {
-                        "${tab.findOrdinal.intValue} of ${tab.findCount.intValue}"
-                    } else "Find in page",
-                    Modifier.weight(1f),
-                )
-                GsButton(onClick = { GeckoBrowser.findNext(tab, false) }, tone = GsTone.Neutral) {
-                    Text("Previous")
+            GsSheetSurface(Modifier.fillMaxWidth()) {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        if (findText.isBlank()) {
+                            "Find in page"
+                        } else if (tab.findCount.intValue > 0) {
+                            "${tab.findOrdinal.intValue} of ${tab.findCount.intValue}"
+                        } else {
+                            "No matches"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    GsButton(
+                        onClick = { GeckoBrowser.findNext(tab, false) },
+                        tone = GsTone.Neutral,
+                        modifier = Modifier.height(48.dp),
+                    ) { Text("Previous") }
+                    GsButton(
+                        onClick = { GeckoBrowser.findNext(tab, true) },
+                        tone = GsTone.Neutral,
+                        modifier = Modifier.height(48.dp),
+                    ) { Text("Next") }
+                    GsButton(
+                        onClick = {
+                            findOpen = false
+                            GeckoBrowser.clearFind(tab)
+                        },
+                        tone = GsTone.Primary,
+                        modifier = Modifier.height(48.dp),
+                    ) { Text("Done") }
                 }
-                Spacer(Modifier.width(8.dp))
-                GsButton(onClick = { GeckoBrowser.findNext(tab, true) }, tone = GsTone.Neutral) {
-                    Text("Next")
-                }
-                Spacer(Modifier.width(8.dp))
-                GsButton(
-                    onClick = {
-                        findOpen = false
-                        GeckoBrowser.clearFind(tab)
-                    },
-                    tone = GsTone.Neutral,
-                ) { Text("Done") }
             }
             CarKeyboard(
                 text = findText,
@@ -854,6 +907,10 @@ fun WebApp(content: String) {
         }
     }
 
+    BookmarkFileHost(
+        onNotice = { notice = it },
+        onRefresh = { refreshTick++ },
+    )
     if (menuOpen) {
         BrowserMenuSheet(
             isPrivate = tab.isPrivate,
@@ -875,6 +932,20 @@ fun WebApp(content: String) {
                             putExtra(Intent.EXTRA_TEXT, tab.url.value)
                         }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     )
+                }
+            },
+            onCopyPageUrl = {
+                menuOpen = false
+                if (copyPageUrlApplies(tab.url.value, tab.isStartPage.value)) {
+                    val clipboard = context.getSystemService(
+                        android.content.ClipboardManager::class.java,
+                    )
+                    clipboard?.setPrimaryClip(
+                        android.content.ClipData.newPlainText(
+                            "page url", tab.url.value,
+                        )
+                    )
+                    notice = "Page URL copied"
                 }
             },
             onBookmarkToggle = {
@@ -962,14 +1033,6 @@ fun WebApp(content: String) {
             initialSection = listsSection ?: ListsSection.TOP,
             currentUrl = tab.url.value,
             currentHost = host,
-            popupStrict = BrowserStore.popupStrict(context),
-            popupSetting = BrowserStore.popupSetting(context, host),
-            onPopupStrictChange = {
-                BrowserStore.setPopupStrict(context, it); refreshTick++
-            },
-            onPopupSettingChange = {
-                BrowserStore.setPopupSetting(context, host, it); refreshTick++
-            },
             isBookmarked = BrowserStore.isBookmarked(context, tab.url.value),
             isPinned = BrowserStore.pins(context).any { it.url == tab.url.value },
             onPinToggle = {
@@ -1070,12 +1133,41 @@ fun WebApp(content: String) {
                 mediaOpen = false
                 startDownload(tab, item.url, null, null)
             },
+            // r232: the per-site pop-up opt-out footer is wired
+            // (it was stored and probed but never passed in).
+            popupOff = if (!tab.isPrivate && host.isNotBlank()) {
+                BrowserStore.videoPopupOffHosts(context).contains(host)
+            } else null,
+            onPopupOffChange = if (!tab.isPrivate && host.isNotBlank()) {
+                { off: Boolean ->
+                    BrowserStore.setVideoPopupOff(context, host, off)
+                    GeckoBrowser.pushVideoPopup()
+                    refreshTick++
+                }
+            } else null,
         )
     }
     if (settingsOpen) {
         BrowserSettingsOverlay(
             tab = tab,
             host = host,
+            isStartPage = tab.isStartPage.value,
+            onToggleDesktop = {
+                val desktop = !tab.desktopMode.value
+                if (host.isNotBlank() && !tab.isPrivate) {
+                    BrowserStore.setDesktopForHost(context, host, desktop)
+                }
+                GeckoBrowser.setDesktopMode(tab, desktop)
+                refreshTick++
+            },
+            onImportBookmarks = {
+                settingsOpen = false
+                BookmarkFileActions.import?.invoke()
+            },
+            onExportBookmarks = {
+                settingsOpen = false
+                BookmarkFileActions.export?.invoke()
+            },
             barBottom = barBottom,
             onBarBottom = { bottom ->
                 barBottom = bottom
@@ -1188,6 +1280,14 @@ fun WebApp(content: String) {
             message = url,
             positive = "Open",
             negative = "Stay",
+            tertiary = if (!tab.isPrivate && host.isNotBlank()) {
+                "Always stay here"
+            } else null,
+            onTertiary = {
+                externalSchemeUrl = null
+                BrowserStore.setStayHereHost(context, host, true)
+                notice = "Links on $host will stay in the browser"
+            },
             onAnswer = { ok ->
                 externalSchemeUrl = null
                 if (ok) {
@@ -1220,6 +1320,12 @@ fun WebApp(content: String) {
         LongPressSheet(
             link = link,
             image = image,
+            media = longPressMedia,
+            onPlayMedia = { url ->
+                longPressTarget = null
+                longPressMedia = null
+                handOffMedia(tab, FoundMedia(url, tab.title.value), popOut = false)
+            },
             onOpenNewTab = { url -> longPressTarget = null; newTab(tab.isPrivate, url) },
             onDownload = { url ->
                 longPressTarget = null
@@ -1235,7 +1341,10 @@ fun WebApp(content: String) {
                 )
                 notice = "Link copied"
             },
-            onClose = { longPressTarget = null },
+            onClose = {
+                longPressTarget = null
+                longPressMedia = null
+            },
         )
     }
 }
@@ -1251,25 +1360,44 @@ internal fun PromptOverlay(
     positive: String,
     negative: String,
     onAnswer: (Boolean) -> Unit,
+    tertiary: String? = null,
+    onTertiary: (() -> Unit)? = null,
 ) {
+    // r232: every prompt (permission, extension install, download
+    // ask, external scheme, HTTPS warning) wears the kit sheet on
+    // a scheme scrim, with 48dp+ buttons and a visible title.
     Box(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)),
+        Modifier.fillMaxSize().background(browserScrim()),
         contentAlignment = Alignment.Center,
     ) {
         GsSheetSurface(Modifier.fillMaxWidth().padding(horizontal = 32.dp)) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(title, style = MaterialTheme.typography.titleLarge)
-                Text(
-                    message, style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    GsButton(onClick = { onAnswer(false) }, tone = GsTone.Neutral) {
-                        Text(negative)
-                    }
-                    GsButton(onClick = { onAnswer(true) }, tone = GsTone.Primary) {
-                        Text(positive)
-                    }
+            Column(
+                Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                BrowserSectionHeader(title)
+                Text(message, style = MaterialTheme.typography.bodyLarge)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    GsButton(
+                        onClick = { onAnswer(false) },
+                        tone = GsTone.Neutral,
+                        modifier = Modifier.weight(1f).height(56.dp),
+                    ) { Text(negative) }
+                    GsButton(
+                        onClick = { onAnswer(true) },
+                        tone = GsTone.Primary,
+                        modifier = Modifier.weight(1f).height(56.dp),
+                    ) { Text(positive) }
+                }
+                if (tertiary != null && onTertiary != null) {
+                    GsButton(
+                        onClick = onTertiary,
+                        tone = GsTone.Tonal,
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                    ) { Text(tertiary) }
                 }
             }
         }
@@ -1283,7 +1411,7 @@ private fun JsPromptOverlay(ask: GeckoBrowser.JsAsk) {
     var password by remember(ask) { mutableStateOf("") }
     var editing by remember(ask) { mutableStateOf<String?>(null) }
     Box(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)),
+        Modifier.fillMaxSize().background(browserScrim()),
         contentAlignment = Alignment.Center,
     ) {
         Column(Modifier.fillMaxWidth()) {
@@ -1292,43 +1420,43 @@ private fun JsPromptOverlay(ask: GeckoBrowser.JsAsk) {
                     Modifier.padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text(
-                        ask.title.ifBlank { "Page message" },
-                        style = MaterialTheme.typography.titleLarge,
-                    )
+                    BrowserSectionHeader(ask.title.ifBlank { "Page message" })
                     if (ask.message.isNotBlank()) {
                         Text(ask.message, style = MaterialTheme.typography.bodyMedium)
                     }
                     if (ask.kind == "prompt") {
-                        Text(
-                            value.ifBlank { "Tap to type" },
-                            Modifier.fillMaxWidth()
-                                .frostBar(gsButtonShape(RoundedCornerShape(16.dp)), 6.dp)
-                                .clickable { editing = "value" }
-                                .padding(14.dp),
+                        BrowserRow(
+                            title = value.ifBlank { "Tap to type" },
+                            description = "Your answer",
+                            checked = editing == "value",
+                            onClick = { editing = "value" },
                         )
                     }
                     if (ask.kind == "auth") {
-                        Text(
-                            username.ifBlank { "Username" },
-                            Modifier.fillMaxWidth()
-                                .frostBar(gsButtonShape(RoundedCornerShape(16.dp)), 6.dp)
-                                .clickable { editing = "user" }
-                                .padding(14.dp),
+                        BrowserRow(
+                            title = username.ifBlank { "Username" },
+                            description = "Username",
+                            checked = editing == "user",
+                            onClick = { editing = "user" },
                         )
-                        Text(
-                            if (password.isEmpty()) "Password" else "••••••••",
-                            Modifier.fillMaxWidth()
-                                .frostBar(gsButtonShape(RoundedCornerShape(16.dp)), 6.dp)
-                                .clickable { editing = "pass" }
-                                .padding(14.dp),
+                        BrowserRow(
+                            title = if (password.isEmpty()) {
+                                "Password"
+                            } else "••••••••",
+                            description = "Password",
+                            checked = editing == "pass",
+                            onClick = { editing = "pass" },
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
                         if (ask.kind != "alert") {
                             GsButton(
                                 onClick = { ask.answer(false, "") },
                                 tone = GsTone.Neutral,
+                                modifier = Modifier.weight(1f).height(56.dp),
                             ) { Text("Cancel") }
                         }
                         GsButton(
@@ -1340,6 +1468,7 @@ private fun JsPromptOverlay(ask: GeckoBrowser.JsAsk) {
                                 }
                             },
                             tone = GsTone.Primary,
+                            modifier = Modifier.weight(1f).height(56.dp),
                         ) { Text(if (ask.kind == "alert") "OK" else "Confirm") }
                     }
                 }
@@ -1370,50 +1499,70 @@ private fun JsPromptOverlay(ask: GeckoBrowser.JsAsk) {
 private fun LongPressSheet(
     link: String?,
     image: String?,
+    media: Pair<String, String>? = null,
+    onPlayMedia: (String) -> Unit = {},
     onOpenNewTab: (String) -> Unit,
     onDownload: (String) -> Unit,
     onCopy: (String) -> Unit,
     onClose: () -> Unit,
 ) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        Box(
-            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f))
-                .clickable { onClose() },
-        )
-        GsSheetSurface(
-            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 80.dp),
-        ) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    link ?: image ?: "",
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis,
-                )
-                if (link != null) {
-                    GsButton(
-                        onClick = { onOpenNewTab(link) },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Open in new tab") }
-                    GsButton(
-                        onClick = { onCopy(link) }, tone = GsTone.Neutral,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Copy link") }
-                }
-                if (image != null) {
-                    GsButton(
-                        onClick = { onOpenNewTab(image) },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("View image") }
-                    GsButton(
-                        onClick = { onDownload(image) }, tone = GsTone.Neutral,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Download image") }
-                }
-                GsButton(
-                    onClick = onClose, tone = GsTone.Neutral,
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("Close") }
-            }
+    // r232: shared BrowserRow language, plus media found through
+    // transparent overlays (the probe hit-test). Media rows only
+    // ever carry http(s) URLs; blob streams get no rows.
+    BrowserSheet(title = "Link", onClose = onClose) {
+        val target = link ?: image
+        if (target != null) {
+            BrowserEmptyNote(target)
+        }
+        if (link != null) {
+            BrowserRow(
+                title = "Open in new tab",
+                icon = Icons.Filled.Add,
+                onClick = { onOpenNewTab(link) },
+            )
+            BrowserRow(
+                title = "Copy link",
+                icon = Icons.Filled.ContentCopy,
+                onClick = { onCopy(link) },
+            )
+        }
+        if (image != null) {
+            BrowserRow(
+                title = "Download image",
+                icon = Icons.Filled.Download,
+                onClick = { onDownload(image) },
+            )
+            BrowserRow(
+                title = "Copy image address",
+                icon = Icons.Filled.ContentCopy,
+                onClick = { onCopy(image) },
+            )
+        }
+        if (media != null) {
+            BrowserSectionHeader(
+                if (media.second == "audio") "Audio here" else "Video here",
+            )
+            BrowserEmptyNote(media.first)
+            BrowserRow(
+                title = if (media.second == "audio") {
+                    "Play audio"
+                } else "Play video",
+                icon = Icons.Filled.PlayArrow,
+                onClick = { onPlayMedia(media.first) },
+            )
+            BrowserRow(
+                title = "Download media",
+                icon = Icons.Filled.Download,
+                onClick = { onDownload(media.first) },
+            )
+            BrowserRow(
+                title = "Copy media address",
+                icon = Icons.Filled.ContentCopy,
+                onClick = { onCopy(media.first) },
+            )
+        }
+        if (target == null && media == null) {
+            BrowserEmptyNote("Nothing to do here.")
         }
     }
 }
@@ -1427,63 +1576,108 @@ private fun ReaderOverlay(
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
-    val theme = BrowserStore.readerTheme(context)
-    val dark = theme == "dark"
-    val bg = if (dark) Color(0xFF121212) else Color(0xFFFAF7F0)
-    val fg = if (dark) Color(0xFFE8E4DA) else Color(0xFF1C1A16)
+    var displayOpen by remember { mutableStateOf(false) }
+    var readerTick by remember { mutableIntStateOf(0) }
+    val theme = remember(readerTick) { BrowserStore.readerTheme(context) }
+    val fontSize = remember(readerTick) { BrowserStore.readerFontSizePx(context) }
+    val font = remember(readerTick) { BrowserStore.readerFont(context) }
+    val lineMult = remember(readerTick) { BrowserStore.readerLineMult(context) }
+    // r232: the stored reader palette, size, spacing, and font
+    // actually apply (the display sheet was unreachable and the
+    // overlay ignored every setting but a dark check). Font keys
+    // map to the closest system family; the document palettes
+    // stay the reader's own.
+    val palette = readerPalette(theme)
+    val bg = Color(android.graphics.Color.parseColor(palette.bg))
+    val fg = Color(android.graphics.Color.parseColor(palette.fg))
+    val family = when (readerFontKey(font)) {
+        "roboto" -> androidx.compose.ui.text.font.FontFamily.SansSerif
+        "inter" -> androidx.compose.ui.text.font.FontFamily.Default
+        else -> androidx.compose.ui.text.font.FontFamily.SansSerif
+    }
     Box(Modifier.fillMaxSize().background(bg)) {
         Column(Modifier.fillMaxSize()) {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                Modifier.fillMaxWidth().padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    "Reader", Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleMedium, color = fg,
-                )
-                if (article != null && !isPrivate) {
-                    GsButton(onClick = onSave, tone = GsTone.Neutral) {
-                        Text("Save to Newsstand")
-                    }
-                    Spacer(Modifier.width(8.dp))
-                }
-                GsButton(onClick = onClose, tone = GsTone.Neutral) {
-                    Icon(Icons.Filled.Close, "Close reader", modifier = Modifier.size(18.dp))
-                }
+                GsButton(
+                    onClick = { displayOpen = true },
+                    tone = GsTone.Tonal,
+                    modifier = Modifier.height(48.dp),
+                ) { Text("Display") }
+                Box(Modifier.weight(1f))
+                GsButton(
+                    onClick = onSave,
+                    tone = GsTone.Tonal,
+                    modifier = Modifier.height(48.dp),
+                ) { Text(if (isPrivate) "Save (private)" else "Save") }
+                GsButton(
+                    onClick = onClose,
+                    tone = GsTone.Primary,
+                    modifier = Modifier.height(48.dp),
+                ) { Text("Close") }
             }
             Column(
-                Modifier.weight(1f).verticalScroll(rememberScrollState())
-                    .padding(horizontal = 28.dp, vertical = 12.dp),
+                Modifier.fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                if (article == null) {
-                    Text(note.ifBlank { "Reader could not extract this page" }, color = fg)
-                } else {
-                    if (article.title.isNotBlank()) {
-                        Text(
-                            article.title,
-                            style = MaterialTheme.typography.headlineSmall, color = fg,
-                        )
-                    }
-                    val meta = listOf(article.siteName, article.byline)
-                        .filter { it.isNotBlank() }.joinToString(" · ")
-                    if (meta.isNotBlank()) {
-                        Text(meta, style = MaterialTheme.typography.bodySmall, color = fg)
-                    }
-                    readerParagraphs(article.contentHtml).forEach { paragraph ->
-                        Text(
-                            paragraph,
-                            style = MaterialTheme.typography.bodyLarge, color = fg,
-                        )
-                    }
+                if (note.isNotBlank()) {
+                    Text(note, style = MaterialTheme.typography.titleMedium, color = fg)
                 }
-                Spacer(Modifier.height(32.dp))
+                Text(
+                    article?.title ?: "Reader",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = fg,
+                    fontFamily = family,
+                )
+                if (!article?.byline.isNullOrBlank()) {
+                    Text(
+                        article!!.byline,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = fg.copy(alpha = 0.7f),
+                        fontFamily = family,
+                    )
+                }
+                readerParagraphs(article?.contentHtml ?: "").forEach { paragraph ->
+                    Text(
+                        paragraph,
+                        fontSize = fontSize.sp,
+                        lineHeight = (fontSize * lineMult).sp,
+                        color = fg,
+                        fontFamily = family,
+                    )
+                }
+                Spacer(Modifier.height(40.dp))
             }
         }
     }
+    if (displayOpen) {
+        ReaderDisplaySheet(
+            currentTheme = theme,
+            fontSizePx = fontSize,
+            font = font,
+            lineMult = lineMult,
+            onTheme = {
+                BrowserStore.setReaderTheme(context, it); readerTick++
+            },
+            onFontSize = {
+                BrowserStore.setReaderFontSizePx(context, it); readerTick++
+            },
+            onFont = {
+                BrowserStore.setReaderFont(context, it); readerTick++
+            },
+            onLineMult = {
+                BrowserStore.setReaderLineMult(context, it); readerTick++
+            },
+            onClose = { displayOpen = false },
+        )
+    }
 }
 
-/** Reader HTML (probe-sanitized) to plain paragraphs for Compose. */
 internal fun readerParagraphs(html: String): List<String> {
     val withBreaks = html
         .replace(Regex("(?i)</(p|h[1-4]|li|blockquote|pre)>"), "\n\n")
@@ -1496,32 +1690,102 @@ internal fun readerParagraphs(html: String): List<String> {
         .filter { it.isNotBlank() }
 }
 
+/**
+ * r232: bookmarks HTML file import/export actions, registered by
+ * [BookmarkFileHost] so the WebApp body stays one line (method
+ * ceiling). Import merges and dedupes by URL; export writes the
+ * Netscape bookmark format every browser reads.
+ */
+internal object BookmarkFileActions {
+    var import: (() -> Unit)? = null
+    var export: (() -> Unit)? = null
+}
+
+@Composable
+private fun BookmarkFileHost(
+    onNotice: (String) -> Unit,
+    onRefresh: () -> Unit,
+) {
+    val context = LocalContext.current
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val html = context.contentResolver.openInputStream(uri)
+                ?.bufferedReader()?.use { it.readText() } ?: ""
+            val parsed = bookmarksFromHtml(html)
+            val added = BrowserStore.importBookmarks(context, parsed)
+            onNotice(
+                if (added == 1) "Imported 1 bookmark"
+                else "Imported $added bookmarks",
+            )
+            onRefresh()
+        }.onFailure { onNotice("Could not read that bookmarks file") }
+    }
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/html"),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val html = bookmarksToHtml(BrowserStore.bookmarks(context))
+            context.contentResolver.openOutputStream(uri)
+                ?.bufferedWriter()?.use { it.write(html) }
+            onNotice("Bookmarks exported")
+        }.onFailure { onNotice("Could not write that file") }
+    }
+    DisposableEffect(importLauncher, exportLauncher) {
+        BookmarkFileActions.import = {
+            importLauncher.launch(arrayOf("text/html", "text/plain", "*/*"))
+        }
+        BookmarkFileActions.export = {
+            exportLauncher.launch("autospace-bookmarks.html")
+        }
+        onDispose {
+            BookmarkFileActions.import = null
+            BookmarkFileActions.export = null
+        }
+    }
+}
+
 @Composable
 private fun SearchEngineEditSheet(onClose: () -> Unit, onSaved: () -> Unit) {
     val context = LocalContext.current
     var template by remember { mutableStateOf(BrowserSearch.customTemplate(context)) }
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+    Box(
+        Modifier.fillMaxSize().background(browserScrim()),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
         Column(Modifier.fillMaxWidth()) {
             GsSheetSurface(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                 Column(
                     Modifier.padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text("Search engine", style = MaterialTheme.typography.titleLarge)
+                    BrowserSectionHeader("Search engine")
                     Text(
                         "Custom template with %s for the query. Empty uses " +
                             "No-AI DuckDuckGo.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text(
-                        template.ifBlank { "https://example.com/search?q=%s" },
-                        Modifier.fillMaxWidth()
-                            .frostBar(gsButtonShape(RoundedCornerShape(16.dp)), 6.dp)
-                            .padding(14.dp),
+                    BrowserRow(
+                        title = template.ifBlank {
+                            "https://example.com/search?q=%s"
+                        },
+                        description = "Template",
+                        checked = true,
+                        onClick = {},
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        GsButton(onClick = onClose, tone = GsTone.Neutral) { Text("Cancel") }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        GsButton(
+                            onClick = onClose,
+                            tone = GsTone.Neutral,
+                            modifier = Modifier.weight(1f).height(52.dp),
+                        ) { Text("Cancel") }
                         GsButton(
                             onClick = {
                                 BrowserSearch.setCustomTemplate(context, template)
@@ -1529,6 +1793,7 @@ private fun SearchEngineEditSheet(onClose: () -> Unit, onSaved: () -> Unit) {
                                 onClose()
                             },
                             tone = GsTone.Primary,
+                            modifier = Modifier.weight(1f).height(52.dp),
                         ) { Text("Save") }
                     }
                 }
@@ -1563,28 +1828,37 @@ private fun BlockRulesEditSheet(onClose: () -> Unit, onSaved: () -> Unit) {
                 }
         )
     }
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+    Box(
+        Modifier.fillMaxSize().background(browserScrim()),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
         Column(Modifier.fillMaxWidth()) {
             GsSheetSurface(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                 Column(
                     Modifier.padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text("Your blocking rules", style = MaterialTheme.typography.titleLarge)
+                    BrowserSectionHeader("Your blocking rules")
                     Text(
                         "One host per line. Prefix @@ to always allow a host.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text(
-                        netText.ifBlank { "ads.example.com" },
-                        Modifier.fillMaxWidth()
-                            .frostBar(gsButtonShape(RoundedCornerShape(16.dp)), 6.dp)
-                            .padding(14.dp),
-                        maxLines = 6, overflow = TextOverflow.Ellipsis,
+                    BrowserRow(
+                        title = netText.ifBlank { "ads.example.com" },
+                        description = "Rules",
+                        checked = true,
+                        onClick = {},
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        GsButton(onClick = onClose, tone = GsTone.Neutral) { Text("Cancel") }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        GsButton(
+                            onClick = onClose,
+                            tone = GsTone.Neutral,
+                            modifier = Modifier.weight(1f).height(52.dp),
+                        ) { Text("Cancel") }
                         GsButton(
                             onClick = {
                                 val rules = netText.lines().mapNotNull { line ->
@@ -1604,6 +1878,7 @@ private fun BlockRulesEditSheet(onClose: () -> Unit, onSaved: () -> Unit) {
                                 onClose()
                             },
                             tone = GsTone.Primary,
+                            modifier = Modifier.weight(1f).height(52.dp),
                         ) { Text("Save") }
                     }
                 }
