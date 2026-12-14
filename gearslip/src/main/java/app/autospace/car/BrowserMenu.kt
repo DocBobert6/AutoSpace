@@ -185,9 +185,9 @@ fun BrowserMenuCustomizeSheet(
                 icon = Icons.Filled.Tab,
                 onClick = { onToggleVisible(id, !visible) },
                 trailing = {
-                    GsSwitch(visible) { checked ->
+                    GsSwitch(visible, { checked ->
                         onToggleVisible(id, checked)
-                    }
+                    })
                 },
             )
         }
