@@ -239,7 +239,8 @@ private fun PhoneAppsVirtualStateCard(
 fun phoneAppsVirtualCeilings(): String =
     "Experimental: some apps will not open on a second display, DRM and " +
         "secure-window apps (banking, some video) show black, the phone " +
-        "keyboard may not appear, and rotation is best-effort. While the " +
+        "keyboard may not appear, and rotation is best-effort. The car " +
+        "display stays usable while the phone itself is locked. While the " +
         "car is moving the passenger question applies, exactly as in the browser."
 
 @Composable

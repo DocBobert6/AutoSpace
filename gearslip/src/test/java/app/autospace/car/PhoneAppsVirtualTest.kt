@@ -106,6 +106,33 @@ class PhoneAppsVirtualTest {
     }
 
     @Test
+    fun `flags obey display manager validation rules`() {
+        // r239: beta.29 device evidence — PUBLIC plus
+        // CAN_SHOW_WITH_INSECURE_KEYGUARD (1 shl 5,
+        // SHOW_WHEN_LOCKED_INSECURE, private-only) throws
+        // IllegalArgumentException at create. Every rule the
+        // platform checks for this set, pinned:
+        for (sdk in listOf(31, 34, 35, 37)) {
+            val flags = VirtualDisplayFlags.forSdk(sdk)
+            assertTrue(flags and VirtualDisplayFlags.PUBLIC != 0)
+            assertEquals(0, flags and (1 shl 5))
+            // ALWAYS_UNLOCKED only valid off the default group.
+            if (flags and VirtualDisplayFlags.ALWAYS_UNLOCKED != 0) {
+                assertTrue(flags and VirtualDisplayFlags.OWN_DISPLAY_GROUP != 0)
+            }
+            // Decorations and own focus require TRUSTED.
+            if (flags and VirtualDisplayFlags.SHOULD_SHOW_SYSTEM_DECORATIONS != 0 ||
+                flags and VirtualDisplayFlags.OWN_FOCUS != 0
+            ) {
+                assertTrue(flags and VirtualDisplayFlags.VIRTUAL_DISPLAY_FLAG_TRUSTED != 0)
+            }
+            // Own content only, never auto-mirror (1 shl 4); not secure (1 shl 2).
+            assertEquals(0, flags and (1 shl 4))
+            assertEquals(0, flags and (1 shl 2))
+        }
+    }
+
+    @Test
     fun `own focus is not sent to older platforms`() {
         val flags = VirtualDisplayFlags.forSdk(31)
         assertEquals(0, flags and VirtualDisplayFlags.OWN_FOCUS)

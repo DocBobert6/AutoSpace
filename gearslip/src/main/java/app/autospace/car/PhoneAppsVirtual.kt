@@ -192,20 +192,33 @@ fun phoneAppsVirtualState(
  * Virtual-display flags. PUBLIC, PRESENTATION and OWN_CONTENT_ONLY
  * are the public SDK constants; the rest are @SystemApi values
  * from the platform DisplayManager, spelled as shifts so the
- * numbers stay auditable. TRUSTED is the load-bearing one: only a
- * trusted display may show system decorations, take input
- * without a user touch on it, and host another app's activity —
- * and only a privileged caller (the shell user, through Shizuku)
- * may create one. SHOULD_SHOW_SYSTEM_DECORATIONS does nothing
- * without TRUSTED. OWN_DISPLAY_GROUP and OWN_FOCUS keep the
- * phone app's focus and IME decisions off the phone's own
- * display group.
+ * numbers stay auditable. Audited flag by flag against
+ * DisplayManagerService validation (r239, after beta.29 device
+ * evidence): PUBLIC (other apps may launch here; without it the
+ * display is private to its owner), PRESENTATION (presentation
+ * category), OWN_CONTENT_ONLY (never mirror the phone; excludes
+ * AUTO_MIRROR), SUPPORTS_TOUCH (injected touches land),
+ * ROTATES_WITH_CONTENT (app rotation), DESTROY_CONTENT_ON_REMOVAL
+ * (no orphaned tasks), SHOULD_SHOW_SYSTEM_DECORATIONS (home/IME;
+ * inert without TRUSTED), TRUSTED (load-bearing: decorations,
+ * input without a touch on the display, hosting another app's
+ * activity; only a privileged caller may create one),
+ * OWN_DISPLAY_GROUP (own group, which ALWAYS_UNLOCKED requires:
+ * it is only valid off the default group), ALWAYS_UNLOCKED
+ * (car display stays usable while the phone is locked), and
+ * OWN_FOCUS on API 34+ (own focus; requires TRUSTED).
+ * Deliberately absent: CAN_SHOW_WITH_INSECURE_KEYGUARD
+ * (1 shl 5, SHOW_WHEN_LOCKED_INSECURE) is private-display-only
+ * and mutually exclusive with PUBLIC — sending both threw
+ * "Public display must not be marked as
+ * SHOW_WHEN_LOCKED_INSECURE" on device (beta.29); locked-phone
+ * use comes from ALWAYS_UNLOCKED instead. SECURE is absent, so
+ * DRM/secure windows stay black, as the UI states.
  */
 object VirtualDisplayFlags {
     const val PUBLIC = 1 shl 0
     const val PRESENTATION = 1 shl 1
     const val OWN_CONTENT_ONLY = 1 shl 3
-    const val CAN_SHOW_WITH_INSECURE_KEYGUARD = 1 shl 5
     const val SUPPORTS_TOUCH = 1 shl 6
     const val ROTATES_WITH_CONTENT = 1 shl 7
     const val DESTROY_CONTENT_ON_REMOVAL = 1 shl 8
@@ -218,7 +231,7 @@ object VirtualDisplayFlags {
     /** The flag set for [sdkInt]; newer flags are only sent where the platform knows them. */
     fun forSdk(sdkInt: Int): Int {
         var flags = PUBLIC or PRESENTATION or OWN_CONTENT_ONLY or
-            CAN_SHOW_WITH_INSECURE_KEYGUARD or SUPPORTS_TOUCH or
+            SUPPORTS_TOUCH or
             ROTATES_WITH_CONTENT or DESTROY_CONTENT_ON_REMOVAL or
             SHOULD_SHOW_SYSTEM_DECORATIONS or VIRTUAL_DISPLAY_FLAG_TRUSTED or
             OWN_DISPLAY_GROUP or ALWAYS_UNLOCKED
