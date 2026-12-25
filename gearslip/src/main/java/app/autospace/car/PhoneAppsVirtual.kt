@@ -35,6 +35,19 @@ import rikka.shizuku.Shizuku
  * used. Either provider may deliver the binder; Shevery is
  * preferred for naming and guidance when both are installed.
  *
+ * r238: the shell half must name the shell's own package.
+ * The UserService process runs as the shell user (uid 2000)
+ * but the Context Shizuku hands it still carries AutoSpace's
+ * package, and the platform refuses a virtual display whose
+ * owner package does not belong to the calling uid
+ * ("packageName must match the owner uid" — every launch on
+ * beta.28). The service therefore resolves a com.android.shell
+ * package context and uses that identity for display
+ * creation, activity launch and input injection alike; see
+ * PhoneAppsVirtualService. Failures now name their stage
+ * (create / launch / inject) instead of surfacing a raw
+ * exception as the only text.
+ *
  * Ceilings, labelled in the UI as well as here: Shevery or
  * Shizuku must be installed, running and granted (it stops at
  * every reboot until started again); DRM and secure-window apps
@@ -53,6 +66,42 @@ const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
 
 /** Shevery's package, likewise named in the manifest queries (r237). */
 const val SHEVERY_PACKAGE = "com.hamondev.shevery"
+
+/**
+ * The shell user's own package (r238). The UserService process
+ * runs as uid [SHELL_UID], so every system-service call it makes
+ * must name this package, not AutoSpace's, or the platform
+ * rejects it for an owner-uid mismatch.
+ */
+const val SHELL_PACKAGE = "com.android.shell"
+
+/** The shell user's uid, which the UserService process runs as. */
+const val SHELL_UID = 2000
+
+/** Which leg of a phone-app launch failed (r238 diagnostics). */
+enum class PhoneAppsStage { BIND, CREATE, LAUNCH, INJECT }
+
+/**
+ * A failure in words, naming its stage first (r238): the driver
+ * and a device report can tell a display that never created
+ * from an app that would not launch or input that never landed,
+ * instead of reading a bare exception message.
+ */
+fun phoneAppsStageError(stage: PhoneAppsStage, detail: String?): String {
+    val clean = detail?.trim()?.takeIf { it.isNotEmpty() } ?: "no reason given"
+    // Already stage-named by the shell half: do not wrap twice.
+    if (clean.contains("(${stage.name.lowercase()})")) return clean
+    return when (stage) {
+        PhoneAppsStage.BIND ->
+            "Could not start the shell service (bind): $clean"
+        PhoneAppsStage.CREATE ->
+            "Could not create the car display (create): $clean"
+        PhoneAppsStage.LAUNCH ->
+            "Could not launch the app on the car display (launch): $clean"
+        PhoneAppsStage.INJECT ->
+            "Could not send input to the car display (inject): $clean"
+    }
+}
 
 /**
  * Which privilege provider the phone has (r237). SHEVERY and
@@ -266,13 +315,34 @@ object PhoneAppsVirtualClient {
     @Volatile var displayHeight: Int = 0
         private set
 
+    /**
+     * Set by the running-app screen (r238): called once per
+     * distinct inject failure so a refused touch or key is
+     * visible in the UI, not only in the log.
+     */
+    @Volatile var onInjectError: ((String) -> Unit)? = null
+
+    @Volatile private var lastInjectError: String? = null
+
+    private fun reportInjectError(error: String?) {
+        if (error.isNullOrEmpty()) {
+            lastInjectError = null
+            return
+        }
+        val named = phoneAppsStageError(PhoneAppsStage.INJECT, error)
+        if (named == lastInjectError) return
+        lastInjectError = named
+        GearslipLog.e("phone apps: $named")
+        onInjectError?.invoke(named)
+    }
+
     private fun args(context: Context): Shizuku.UserServiceArgs =
         Shizuku.UserServiceArgs(
             ComponentName(context.packageName, PhoneAppsVirtualService::class.java.name),
         )
             .daemon(false)
             .tag("autospace-phone-apps-virtual")
-            .version(1)
+            .version(2)
             .processNameSuffix("phoneapps")
 
     /** Binds the shell service; [onResult] gets null on success or the failure in words. */
@@ -313,7 +383,8 @@ object PhoneAppsVirtualClient {
 
     /** Creates the trusted display over [surface]; returns an error in words, or null. */
     fun createDisplay(width: Int, height: Int, densityDpi: Int, surface: Surface): String? {
-        val target = binder ?: return "The shell service is not connected."
+        val target = binder
+            ?: return phoneAppsStageError(PhoneAppsStage.CREATE, "The shell service is not connected.")
         val data = Parcel.obtain()
         val reply = Parcel.obtain()
         return try {
@@ -330,10 +401,14 @@ object PhoneAppsVirtualClient {
                 displayHeight = height
                 null
             } else {
-                error ?: "The virtual display was refused."
+                phoneAppsStageError(
+                    PhoneAppsStage.CREATE, error ?: "The virtual display was refused.",
+                )
             }
         } catch (t: Throwable) {
-            "Creating the virtual display failed: ${t.message}"
+            phoneAppsStageError(
+                PhoneAppsStage.CREATE, "${t.javaClass.simpleName}: ${t.message}",
+            )
         } finally {
             data.recycle()
             reply.recycle()
@@ -342,8 +417,11 @@ object PhoneAppsVirtualClient {
 
     /** Launches [component] (package/class) on the virtual display. */
     fun launch(component: String): String? {
-        val target = binder ?: return "The shell service is not connected."
-        if (displayId < 0) return "There is no virtual display yet."
+        val target = binder
+            ?: return phoneAppsStageError(PhoneAppsStage.LAUNCH, "The shell service is not connected.")
+        if (displayId < 0) {
+            return phoneAppsStageError(PhoneAppsStage.LAUNCH, "There is no virtual display yet.")
+        }
         val data = Parcel.obtain()
         val reply = Parcel.obtain()
         return try {
@@ -351,9 +429,18 @@ object PhoneAppsVirtualClient {
             target.transact(PhoneAppsVirtualProtocol.LAUNCH, data, reply, 0)
             val ok = reply.readInt() == 1
             val error = reply.readString()
-            if (ok) null else error ?: "The app did not launch on the car display."
+            if (ok) {
+                lastInjectError = null
+                null
+            } else {
+                phoneAppsStageError(
+                    PhoneAppsStage.LAUNCH, error ?: "The app did not launch on the car display.",
+                )
+            }
         } catch (t: Throwable) {
-            "Launching on the car display failed: ${t.message}"
+            phoneAppsStageError(
+                PhoneAppsStage.LAUNCH, "${t.javaClass.simpleName}: ${t.message}",
+            )
         } finally {
             data.recycle()
             reply.recycle()
@@ -366,17 +453,20 @@ object PhoneAppsVirtualClient {
         if (displayId < 0) return
         touchExecutor.execute {
             val data = Parcel.obtain()
+            val reply = Parcel.obtain()
             try {
                 data.writeInt(action)
                 data.writeFloat(x)
                 data.writeFloat(y)
                 data.writeLong(downTime)
                 data.writeLong(eventTime)
-                target.transact(PhoneAppsVirtualProtocol.TOUCH, data, null, IBinder.FLAG_ONEWAY)
+                target.transact(PhoneAppsVirtualProtocol.TOUCH, data, reply, 0)
+                reportInjectError(reply.readString())
             } catch (t: Throwable) {
-                GearslipLog.e("phone apps: touch forward failed", t)
+                reportInjectError("${t.javaClass.simpleName}: ${t.message}")
             } finally {
                 data.recycle()
+                reply.recycle()
             }
         }
     }
@@ -387,13 +477,16 @@ object PhoneAppsVirtualClient {
         if (displayId < 0) return
         touchExecutor.execute {
             val data = Parcel.obtain()
+            val reply = Parcel.obtain()
             try {
                 data.writeInt(keyCode)
-                target.transact(PhoneAppsVirtualProtocol.KEY, data, null, IBinder.FLAG_ONEWAY)
+                target.transact(PhoneAppsVirtualProtocol.KEY, data, reply, 0)
+                reportInjectError(reply.readString())
             } catch (t: Throwable) {
-                GearslipLog.e("phone apps: key forward failed", t)
+                reportInjectError("${t.javaClass.simpleName}: ${t.message}")
             } finally {
                 data.recycle()
+                reply.recycle()
             }
         }
     }

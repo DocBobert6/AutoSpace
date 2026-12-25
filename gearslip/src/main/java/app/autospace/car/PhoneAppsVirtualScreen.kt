@@ -329,6 +329,13 @@ private fun PhoneAppsVirtualStage(
     val frame by CarEnvironment.frame.collectAsState()
     val scope = rememberCoroutineScope()
     var started by remember(app.packageName) { mutableStateOf(false) }
+    // r238: an inject failure (touch or key refused) shows in
+    // the rail, stage-named, instead of failing silently.
+    var injectStatus by remember(app.packageName) { mutableStateOf<String?>(null) }
+    DisposableEffect(app.packageName) {
+        PhoneAppsVirtualClient.onInjectError = { injectStatus = it }
+        onDispose { PhoneAppsVirtualClient.onInjectError = null }
+    }
 
     Row(Modifier.fillMaxSize()) {
         Column(
@@ -357,6 +364,13 @@ private fun PhoneAppsVirtualStage(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            injectStatus?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
         }
         AndroidView(
             modifier = Modifier.weight(1f).fillMaxSize(),

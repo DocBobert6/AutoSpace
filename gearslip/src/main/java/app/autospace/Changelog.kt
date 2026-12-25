@@ -16,6 +16,12 @@ object Changelog {
 
     val releases = listOf(
         Release(
+            197, "0.5.0-beta.29",
+            listOf(
+                "Phone apps on the car screen: fixed the failure where every app refused to open with a packageName error. The part of AutoSpace that runs through Shevery or Shizuku now introduces itself to the phone correctly, so picking an app should open it on the car display. If anything still refuses, the message now says which step failed — creating the display, launching the app, or sending touches — instead of a bare error. The experiment stays off by default, in Settings under Screen & sharing.",
+            ),
+        ),
+        Release(
             196, "0.5.0-beta.28",
             listOf(
                 "Phone apps on the car screen now works with Shevery as well as Shizuku. If Shevery is on the phone, start it and turn on Compatibility Stubs in Shevery Settings, then grant AutoSpace when asked; the screens name whichever of the two you actually have, and Shevery is the one named when both are installed. The experiment stays off by default, in Settings under Screen & sharing.",

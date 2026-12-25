@@ -5,7 +5,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * r236/r237 phone-apps experiment: the provider and state
+ * r236/r237/r238 phone-apps experiment: the provider and state
  * decisions, the trusted display flags, touch mapping, and the
  * label/key/reader pin. The shell legs themselves (display
  * creation, launch, input) are device checks; what is pinned
@@ -136,5 +136,38 @@ class PhoneAppsVirtualTest {
         assertTrue(ceilings.contains("DRM"))
         assertTrue(ceilings.contains("keyboard"))
         assertTrue(ceilings.contains("passenger"))
+    }
+
+    @Test
+    fun `shell identity names the shell package and uid`() {
+        // r238: the UserService runs as uid 2000, so its system
+        // calls must name com.android.shell, not AutoSpace.
+        assertEquals("com.android.shell", SHELL_PACKAGE)
+        assertEquals(2000, SHELL_UID)
+    }
+
+    @Test
+    fun `stage errors name the leg that failed`() {
+        assertEquals(
+            "Could not create the car display (create): SecurityException: packageName must match the owner uid",
+            phoneAppsStageError(
+                PhoneAppsStage.CREATE,
+                "SecurityException: packageName must match the owner uid",
+            ),
+        )
+        assertTrue(
+            phoneAppsStageError(PhoneAppsStage.LAUNCH, "refused")
+                .startsWith("Could not launch the app on the car display (launch): "),
+        )
+        assertTrue(
+            phoneAppsStageError(PhoneAppsStage.INJECT, "refused")
+                .startsWith("Could not send input to the car display (inject): "),
+        )
+        assertTrue(
+            phoneAppsStageError(PhoneAppsStage.BIND, null).endsWith("no reason given"),
+        )
+        // Already stage-named by the shell half: never wrapped twice.
+        val named = phoneAppsStageError(PhoneAppsStage.CREATE, "refused")
+        assertEquals(named, phoneAppsStageError(PhoneAppsStage.CREATE, named))
     }
 }
