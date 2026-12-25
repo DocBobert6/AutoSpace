@@ -16,6 +16,12 @@ object Changelog {
 
     val releases = listOf(
         Release(
+            199, "0.5.0-beta.31",
+            listOf(
+                "Phone apps on the car screen: YouTube opened on the car display in testing, and this build fixes how it looked. The Back, Apps and Close buttons beside the app are wide enough for their labels now, with the app name at the top of that rail. The phone status bar and navigation dock no longer draw over the app — it fills the surface cleanly. The Exit fullscreen button moved to the corner, clear of the app. The experiment stays off by default, in Settings under Screen & sharing.",
+            ),
+        ),
+        Release(
             198, "0.5.0-beta.30",
             listOf(
                 "Phone apps on the car screen: fixed the next refusal, where creating the car display failed with a SHOW_WHEN_LOCKED_INSECURE error. The display flags were checked one by one against what the phone allows, and the one flag that cannot go with a public display is gone; the car display still stays usable while the phone itself is locked. The experiment stays off by default, in Settings under Screen & sharing.",

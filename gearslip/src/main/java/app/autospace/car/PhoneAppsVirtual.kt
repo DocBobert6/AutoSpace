@@ -199,9 +199,8 @@ fun phoneAppsVirtualState(
  * category), OWN_CONTENT_ONLY (never mirror the phone; excludes
  * AUTO_MIRROR), SUPPORTS_TOUCH (injected touches land),
  * ROTATES_WITH_CONTENT (app rotation), DESTROY_CONTENT_ON_REMOVAL
- * (no orphaned tasks), SHOULD_SHOW_SYSTEM_DECORATIONS (home/IME;
- * inert without TRUSTED), TRUSTED (load-bearing: decorations,
- * input without a touch on the display, hosting another app's
+ * (no orphaned tasks), TRUSTED (load-bearing: input without a
+ * touch on the display, hosting another app's
  * activity; only a privileged caller may create one),
  * OWN_DISPLAY_GROUP (own group, which ALWAYS_UNLOCKED requires:
  * it is only valid off the default group), ALWAYS_UNLOCKED
@@ -214,6 +213,13 @@ fun phoneAppsVirtualState(
  * SHOW_WHEN_LOCKED_INSECURE" on device (beta.29); locked-phone
  * use comes from ALWAYS_UNLOCKED instead. SECURE is absent, so
  * DRM/secure windows stay black, as the UI states.
+ * SHOULD_SHOW_SYSTEM_DECORATIONS is deliberately absent (r240,
+ * beta.30 device evidence): with it the phone status bar and
+ * navigation dock rendered on the car display and overlapped
+ * the app. Without it the app gets the whole surface; the cost
+ * is no system home/recents affordance on that display (the
+ * rail carries Back/Apps/Close) and the phone keyboard may not
+ * appear, as the UI already states.
  */
 object VirtualDisplayFlags {
     const val PUBLIC = 1 shl 0
@@ -233,7 +239,7 @@ object VirtualDisplayFlags {
         var flags = PUBLIC or PRESENTATION or OWN_CONTENT_ONLY or
             SUPPORTS_TOUCH or
             ROTATES_WITH_CONTENT or DESTROY_CONTENT_ON_REMOVAL or
-            SHOULD_SHOW_SYSTEM_DECORATIONS or VIRTUAL_DISPLAY_FLAG_TRUSTED or
+            VIRTUAL_DISPLAY_FLAG_TRUSTED or
             OWN_DISPLAY_GROUP or ALWAYS_UNLOCKED
         if (sdkInt >= 34) flags = flags or OWN_FOCUS
         return flags

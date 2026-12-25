@@ -20,6 +20,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -239,7 +244,9 @@ private fun PhoneAppsVirtualStateCard(
 fun phoneAppsVirtualCeilings(): String =
     "Experimental: some apps will not open on a second display, DRM and " +
         "secure-window apps (banking, some video) show black, the phone " +
-        "keyboard may not appear, and rotation is best-effort. The car " +
+        "keyboard may not appear, and rotation is best-effort. The app " +
+        "fills the car surface without the phone status or navigation " +
+        "bars. The car " +
         "display stays usable while the phone itself is locked. While the " +
         "car is moving the passenger question applies, exactly as in the browser."
 
@@ -339,32 +346,36 @@ private fun PhoneAppsVirtualStage(
     }
 
     Row(Modifier.fillMaxSize()) {
+        // r240: rail sized for its labels. At 96dp with the
+        // button's own horizontal padding the labels wrapped
+        // ("Ba/ck") on device (beta.30); 140dp, tighter content
+        // padding, icon plus single-line label, 64dp targets.
         Column(
-            Modifier.width(96.dp).fillMaxSize().padding(12.dp),
+            Modifier.width(140.dp).fillMaxSize().padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            GsButton(
-                onClick = { PhoneAppsVirtualClient.key(KeyEvent.KEYCODE_BACK) },
-                tone = GsTone.Tonal,
-                modifier = Modifier.fillMaxWidth().height(64.dp),
-            ) { Text("Back") }
-            GsButton(
-                onClick = onApps,
-                tone = GsTone.Tonal,
-                modifier = Modifier.fillMaxWidth().height(64.dp),
-            ) { Text("Apps") }
-            GsButton(
-                onClick = onClose,
-                tone = GsTone.Neutral,
-                modifier = Modifier.fillMaxWidth().height(64.dp),
-            ) { Text("Close") }
-            Text(
-                app.label,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            // The running app's name heads the rail instead of
+            // sitting stranded under the buttons.
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                app.icon?.let {
+                    Image(it, contentDescription = null, modifier = Modifier.size(32.dp))
+                }
+                Text(
+                    app.label,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            PhoneAppsRailButton("Back", Icons.AutoMirrored.Filled.ArrowBack, GsTone.Tonal) {
+                PhoneAppsVirtualClient.key(KeyEvent.KEYCODE_BACK)
+            }
+            PhoneAppsRailButton("Apps", Icons.Filled.Apps, GsTone.Tonal, onApps)
+            PhoneAppsRailButton("Close", Icons.Filled.Close, GsTone.Neutral, onClose)
             injectStatus?.let {
                 Text(
                     it,
@@ -452,6 +463,26 @@ private fun PhoneAppsVirtualStage(
                 }
             },
         )
+    }
+}
+
+/** One rail button: icon plus a label that can never wrap. */
+@Composable
+private fun PhoneAppsRailButton(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tone: GsTone,
+    onClick: () -> Unit,
+) {
+    GsButton(
+        onClick = onClick,
+        tone = tone,
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+        modifier = Modifier.fillMaxWidth().height(64.dp),
+    ) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(label, maxLines = 1, softWrap = false)
     }
 }
 
