@@ -132,9 +132,13 @@ object MiniVideoState {
         queueIndex = index.coerceIn(0, (items.size - 1).coerceAtLeast(0))
         activeFlow.value = items.getOrNull(queueIndex)
         this.isPrivate = isPrivate
-        gateOpenFlow.value = false
         passengerAllowed = false
         driverAnswered = false
+        // r234: a pop-out while moving opens the gate from the
+        // first frame, not whenever the card's motion effect gets
+        // around to it — the card may not even be composed yet
+        // (Home composes it only while Home is current).
+        gateOpenFlow.value = CarMotion.moving
         sizeFlow.value = MiniVideoSize.SMALL
         // A fresh handoff starts at 0, never at a stale live position
         // for any queue URL — but a pending switch is preserved: it

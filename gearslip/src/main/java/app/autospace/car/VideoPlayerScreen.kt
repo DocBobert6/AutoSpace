@@ -362,7 +362,11 @@ fun VideoPlayerScreen(urls: List<String>, titles: List<String?>, startIndex: Int
                 prepare()
                 // A pending resume prompt holds playback until the user
                 // picks Resume or Restart; otherwise play straight away.
-                playWhenReady = resumePromptMs == null
+                // r234: entering while moving is the exception — the
+                // passenger gate is up from the first frame and the
+                // video plays behind it until it is answered; the
+                // resume prompt follows the gate, not the reverse.
+                playWhenReady = resumePromptMs == null || CarMotion.moving
             }
     }
     // Saves the current item's position (r22). A sub-10s position leaves
@@ -595,11 +599,22 @@ fun VideoPlayerScreen(urls: List<String>, titles: List<String?>, startIndex: Int
     // who already answered; answering "Yes" just leaves
     // passengerAllowed false,
     // which drops the player into the audio-only branch below.
-    var gateOpen by remember { mutableStateOf(false) }
+    // r234: the gate state is correct from the FIRST frame. It
+    // used to start closed and rely on the effect below to open
+    // it, so an entry already moving composed the audio-only
+    // branch first and the dialog depended on effect timing
+    // against the shared motion flow. The driver's "Yes" is now
+    // latched in state too (driverAnswered): a stop lapses it so
+    // the next parked-to-moving transition re-asks, and stopping
+    // never clears a passenger allowance.
+    var gateOpen by remember { mutableStateOf(CarMotion.moving) }
     var passengerAllowed by remember { mutableStateOf(false) }
+    var driverAnswered by remember { mutableStateOf(false) }
     LaunchedEffect(moving) {
-        if (!moving) { gateOpen = false }
-        else if (!passengerAllowed) { gateOpen = true }
+        if (!moving) { gateOpen = false; driverAnswered = false }
+        else if (playerGateShouldOpen(moving, passengerAllowed, driverAnswered)) {
+            gateOpen = true
+        }
     }
     // r221 (audit P-10): the position read lives in scrubberRow now — the
     // only place that displays it. The index mirror stays here: the
@@ -1648,18 +1663,23 @@ fun VideoPlayerScreen(urls: List<String>, titles: List<String?>, startIndex: Int
     // BACK still leaves the player, exactly as before the gate.
     if (gateOpen) {
         VideoPassengerGateDialog(
-            onDriving = { gateOpen = false },
+            onDriving = { gateOpen = false; driverAnswered = true },
             onPassenger = { passengerAllowed = true; gateOpen = false },
         )
     }
     // Resume prompt (r22): player frost chrome only, same dim + capsule
-    // language as the video passenger gate above. Drawn after the gate so
-    // the gate stays on top when both are pending; the user answers the
-    // gate first, then this. Modal: the scrim swallows touches, so the
-    // video cannot start behind an unanswered prompt. Closing the player
+    // language as the video passenger gate above. r234: it is NOT
+    // drawn while the gate is open. Emitted after the gate, it used
+    // to draw ON TOP of it (the old comment here claimed the
+    // opposite), and its touch-swallowing scrim made the gate
+    // behind it unreachable — on a fresh open while moving with a
+    // saved position (the offline-library case) the driver saw a
+    // resume prompt and then the audio-only branch, never the
+    // passenger question. The gate is answered first; this follows.
+    // Modal: the scrim swallows touches. Closing the player
     // without choosing leaves the stored position untouched (the dispose
     // save at position 0 is a no-op), so the prompt returns next open.
-    if (resumePromptMs != null && error == null) {
+    if (resumePromptVisible(resumePromptMs != null, error != null, gateOpen)) {
         val candidate = resumePromptMs!!
         val openingUrl = urls.getOrNull(startIndex.coerceIn(0, (urls.size - 1).coerceAtLeast(0)))
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

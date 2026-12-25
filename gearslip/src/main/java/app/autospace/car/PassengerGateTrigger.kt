@@ -81,3 +81,27 @@ class PassengerGateTrigger(
         const val REQUIRED_STREAK = 4
     }
 }
+
+/**
+ * r234: the player/mini gate decision as a pure function, so the
+ * wiring is unit-testable. The gate opens only while moving, only
+ * without a passenger allowance, and only until the driver has
+ * answered "Yes" for this moving stretch (the latch the player
+ * lacked: its gate state was driven solely by a LaunchedEffect
+ * keyed on the moving flag, so nothing in the state itself
+ * recorded an answer). A stop lapses the driver's answer (the
+ * next parked-to-moving transition re-asks) but never clears a
+ * passenger allowance.
+ */
+fun playerGateShouldOpen(moving: Boolean, passengerAllowed: Boolean, driverAnswered: Boolean): Boolean =
+    moving && !passengerAllowed && !driverAnswered
+
+/**
+ * r234: the resume prompt must never cover the passenger gate.
+ * It was emitted after the gate in composition, so it drew on top
+ * of it (its comment claimed the opposite) and the gate behind its
+ * touch-swallowing scrim was unreachable until the prompt was
+ * answered. The gate is answered first; the prompt follows.
+ */
+fun resumePromptVisible(resumePending: Boolean, hasError: Boolean, gateOpen: Boolean): Boolean =
+    resumePending && !hasError && !gateOpen

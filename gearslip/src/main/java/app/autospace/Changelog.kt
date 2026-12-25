@@ -16,6 +16,12 @@ object Changelog {
 
     val releases = listOf(
         Release(
+            193, "0.5.0-beta.25",
+            listOf(
+                "The passenger check is back everywhere it belongs: opening the browser, a video, the mini video card, or something from the offline library while the car is moving asks \"Are you driving?\" again, with the same warning and the same two answers. It also asks when the car starts moving with the browser or a video already open. Answering Yes closes the browser or drops the video to audio only; answering that you are a passenger lets the picture stay. Nothing is remembered between visits, and stopping does not take a passenger's answer away.",
+            ),
+        ),
+        Release(
             192, "0.5.0-beta.24",
             listOf(
                 "Browser: sites you allow can keep their audio playing in the background when you leave the browser or switch tabs (opt in per site under This site; the list lives in Page & display). The media sheet gains Save what's playing, which downloads the largest rendition the page exposed, plus its separate audio file when there is one. Privacy & blocking gains a per-site storage manager, so one broken site can be cleared without signing out everywhere. HLS and DASH downloads now ask their quality first, with Auto (largest) as the default.",

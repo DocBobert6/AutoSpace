@@ -66,8 +66,11 @@ import org.mozilla.geckoview.GeckoView
  * WebView browser is gone, and this shell drives [GeckoBrowser]
  * sessions under AutoSpace's own chrome — themes on the chrome only
  * (pages render as authored, never themed or force-darkened), the
- * car keyboard for address and page fields, the same sheets, the
- * same driving gates, downloads and media handoff as before.
+ * car keyboard for address and page fields, the same sheets,
+ * downloads and media handoff as before. The driving gate was
+ * NOT carried over by this rewrite, despite this comment once
+ * claiming it was; r234 restored it (see BrowserPassengerGate,
+ * emitted last below).
  * Bookmarks/history/session import from the existing BrowserStore;
  * WebView cookies could not migrate and start fresh in Gecko.
  */
@@ -249,6 +252,9 @@ fun WebApp(content: String) {
         mutableStateOf<Triple<GeckoBrowser.GeckoTab, String, Pair<String?, String?>>?>(null)
     }
     var notice by remember { mutableStateOf("") }
+    // r234: passenger-gate open state, reported by
+    // BrowserPassengerGate so BACK can answer "Yes" while it is up.
+    var browserGateOpen by remember { mutableStateOf(false) }
     var barBottom by remember { mutableStateOf(BrowserStore.barAtBottom(context)) }
     var refreshTick by remember { mutableStateOf(0) }
 
@@ -369,6 +375,15 @@ fun WebApp(content: String) {
         navigator.backInterceptor = {
             val current = GeckoBrowser.tabs.firstOrNull { it.id == activeTabId }
             when {
+                // r234: BACK while the passenger gate is up answers
+                // "Yes" — the browser closes, exactly as the Yes
+                // button does. First claim, ahead of settings,
+                // fullscreen and page history.
+                browserGateOpen -> {
+                    GeckoBrowser.forceCloseOnLeave = true
+                    navigator.home()
+                    true
+                }
                 // r232: settings Back walks page -> menu -> exit.
                 BrowserSettingsBack.action?.invoke() == true -> true
                 current == null -> false
@@ -1417,6 +1432,19 @@ fun WebApp(content: String) {
             },
         )
     }
+    // r234: the passenger gate, emitted last so it draws above
+    // the page, chrome, fullscreen and every sheet. Entry while
+    // moving and parked-to-moving both ask; "Yes" closes the
+    // browser the same way Close browser does; the page keeps
+    // playing behind the dialog until it is answered.
+    BrowserPassengerGate(
+        typingActive = { addressEditing || fieldState != null },
+        onDriving = {
+            GeckoBrowser.forceCloseOnLeave = true
+            navigator.home()
+        },
+        onGateOpenChanged = { browserGateOpen = it },
+    )
 }
 
 // ---------------------------------------------------------------------
