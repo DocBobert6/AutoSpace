@@ -45,6 +45,7 @@ fun BrowserPassengerGate(
     typingActive: () -> Boolean,
     onDriving: () -> Unit,
     onGateOpenChanged: (Boolean) -> Unit,
+    reportGate: (Boolean) -> Unit = AutoImmersiveState::setBrowserGateOpen,
 ) {
     val trigger = remember { PassengerGateTrigger() }
     var gateOpen by remember { mutableStateOf(false) }
@@ -61,8 +62,8 @@ fun BrowserPassengerGate(
     SideEffect { onGateOpenChanged(gateOpen) }
     // r235: an unanswered gate blocks auto-immersive and exits it,
     // so the question is never covered and stays reachable.
-    SideEffect { AutoImmersiveState.setBrowserGateOpen(gateOpen) }
-    DisposableEffect(Unit) { onDispose { AutoImmersiveState.setBrowserGateOpen(false) } }
+    SideEffect { reportGate(gateOpen) }
+    DisposableEffect(Unit) { onDispose { reportGate(false) } }
     if (gateOpen) {
         PassengerGateDialog(
             onDriving = {

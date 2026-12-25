@@ -72,6 +72,7 @@ class SettingsHygieneTest {
             "car_night_mode",
             "car_open_on_connect",
             "car_phone_mic_voice",
+            "car_phone_apps_virtual",
             "car_pinned_apps",
             "car_pipe_audio",
             "car_player_brightness",

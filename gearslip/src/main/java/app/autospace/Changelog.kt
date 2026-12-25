@@ -16,6 +16,12 @@ object Changelog {
 
     val releases = listOf(
         Release(
+            195, "0.5.0-beta.27",
+            listOf(
+                "Experimental, off by default: phone apps on the car screen. Turn on Phone apps on car screen in Settings under Screen & sharing, with Shizuku installed, running and granted on the phone, and a Phone apps tile appears in Apps. Pick an app and it opens on a car-sized display instead of mirroring the phone, with Back, Apps and Close beside it and touches sent to the app. Some apps will not open on a second display, DRM and secure-window apps such as banking show black, and the phone keyboard may not appear. While the car is moving the passenger question applies, exactly as in the browser.",
+            ),
+        ),
+        Release(
             194, "0.5.0-beta.26",
             listOf(
                 "Auto-immersive fullscreen: an open app or surface now fills the whole display after a few seconds without a touch, with the side rail faded away and an Exit fullscreen button left reachable. Any touch, that button, or the head-unit BACK brings the rail back. Pick Off, 5, 8 or 10 seconds in Settings under Appearance; 8 is the default. It never starts while the keyboard, Settings, a dialog or sheet, a navigation maneuver card, or the passenger question is up, and leaving a surface always brings the rail back.",

@@ -947,6 +947,11 @@ private fun ScreenAndSharingPage() {
         listOf(MirrorFit.FIT to "Fit (letterbox)", MirrorFit.FILL to "Fill (crop)"),
         mirrorFit,
     ) { CarSettings.setMirrorFit(it) }
+    // r236: phone apps through Shizuku, experimental and off by
+    // default. The section lives with the screen it opens so this
+    // page does not grow; the label, key and reader are test-pinned.
+    PhoneAppsVirtualSettingsSection()
+
     Text(
         "Fill crops the phone's edges to fill the frame; tap the ✕ in the top-right corner " +
             "to exit. Fit shows the whole phone with bars; tap a bar to exit. A portrait " +

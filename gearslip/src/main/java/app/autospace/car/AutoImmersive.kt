@@ -106,6 +106,9 @@ object AutoImmersiveState {
     private val browserSheetFlow = MutableStateFlow(false)
     val browserSheetOpen: StateFlow<Boolean> = browserSheetFlow.asStateFlow()
 
+    private val phoneAppsGateFlow = MutableStateFlow(false)
+    val phoneAppsGateOpen: StateFlow<Boolean> = phoneAppsGateFlow.asStateFlow()
+
     @Volatile
     var lastTouchMs: Long = System.currentTimeMillis()
         private set
@@ -125,6 +128,8 @@ object AutoImmersiveState {
     fun setPlayerGateOpen(open: Boolean) { playerGateFlow.value = open }
 
     fun setBrowserSheetOpen(open: Boolean) { browserSheetFlow.value = open }
+
+    fun setPhoneAppsGateOpen(open: Boolean) { phoneAppsGateFlow.value = open }
 }
 
 /**

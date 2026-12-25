@@ -8,6 +8,15 @@ You may use, run, and modify AutoSpace freely. If you distribute a modified vers
 
 AutoSpace is based on Gearslip by Twink Software LLC, also licensed under AGPL-3.0. Upstream credit is retained in `README.md` and in the app (Settings → About).
 
+## Phone apps experiment (r236)
+
+The experimental phone-apps-on-car-screen feature implements, clean-room,
+the mechanism AnyAuto by GitMag (GPL-3.0, github.com/GitMag/AnyAuto)
+proved: a Shizuku shell service creates a trusted virtual display that
+ordinary phone apps open on, and input is sent to that display. No
+AnyAuto code is copied. The Shizuku client libraries
+(dev.rikka.shizuku, Apache-2.0) are used under their licence.
+
 ## No commercial licence for this fork
 
 The upstream project's separate commercial licence covers upstream Gearslip only. It does not cover AutoSpace, and buying it buys nothing for AutoSpace. There is no commercial licence route for this fork, and no upstream contact channel for it: the upstream Matrix room and the upstream author's profiles are not AutoSpace's.

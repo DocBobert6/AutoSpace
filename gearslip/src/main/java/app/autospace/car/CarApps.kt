@@ -21,6 +21,9 @@ object CarApps {
         CarApp("phone", "Screen sharing") {
             PhoneAppsScreen()
         },
+        CarApp("phoneapps", "Phone apps") {
+            PhoneAppsVirtualScreen()
+        },
         CarApp("dialer", "Phone") {
             PhoneDialerScreen()
         },

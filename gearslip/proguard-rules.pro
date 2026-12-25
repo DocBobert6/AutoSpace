@@ -21,3 +21,8 @@
 # not rename or strip them (Pioneer's rule, carried over).
 -keep class org.mozilla.geckoview.** { *; }
 -keep class org.mozilla.gecko.** { *; }
+
+# r236: the Shizuku shell process instantiates the phone-apps
+# UserService by class name; R8 must not rename or strip it.
+-keep class app.autospace.car.PhoneAppsVirtualService { *; }
+-keep class rikka.shizuku.** { *; }

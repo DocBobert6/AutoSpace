@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -109,6 +110,9 @@ internal object BuiltInApps {
     val ScreenSharing = BuiltInApp("phone", "Screen sharing", Icons.Filled.Share, CarScreen.App("phone")) { it.open("phone") }
     val Phone = BuiltInApp("dialer", "Phone", Icons.Filled.Call, CarScreen.App("dialer")) { it.open("dialer") }
 
+    /** r236: phone apps through Shizuku; the tile exists only while the setting is on. */
+    val PhoneAppsVirtual = BuiltInApp("phoneapps", "Phone apps", Icons.Filled.Apps, CarScreen.App("phoneapps")) { it.open("phoneapps") }
+
     val VehicleData = BuiltInApp("vehicle", "Vehicle data", Icons.Filled.Info, CarScreen.VehicleData) { it.vehicleData() }
     val Settings = BuiltInApp("settings", "Settings", Icons.Filled.Settings, CarScreen.Settings) { it.settings() }
 
@@ -121,8 +125,13 @@ internal object BuiltInApps {
     /** Hands the screen back to the car's own interface, like Android Auto's Exit. */
     val Exit = BuiltInApp("exit", "Exit", CarGlyph, screen = null) { CarFocus.exitToCar() }
 
-    val all = listOf(Web, ScreenSharing, Phone, VehicleData, Settings, Games, Books, Exit)
-    val entries: List<Entry> = all.map { Entry(it.label, icon = null, builtIn = it) }
+    val all = listOf(Web, ScreenSharing, Phone, PhoneAppsVirtual, VehicleData, Settings, Games, Books, Exit)
+
+    /** The phone-apps tile is gated by its default-off setting, read live on each access. */
+    val entries: List<Entry>
+        get() = all
+            .filter { it.id != "phoneapps" || CarSettings.phoneAppsVirtual.value }
+            .map { Entry(it.label, icon = null, builtIn = it) }
 }
 
 

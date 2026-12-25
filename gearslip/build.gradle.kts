@@ -261,6 +261,9 @@ dependencies {
     implementation(libs.geckoview)
     // HLS download worker (r159, downloads slice 3).
     implementation(libs.androidx.work.runtime)
+    // r236: Shizuku, for the default-off phone-apps experiment.
+    implementation(libs.shizuku.api)
+    implementation(libs.shizuku.provider)
     testImplementation(libs.junit)
 }
 

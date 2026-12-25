@@ -118,6 +118,7 @@ internal const val KEY_LOCATION_WARNING = "car_location_warning"
     internal const val KEY_WHATS_NEW = "car_whats_new_after_updates"
     internal const val KEY_WHATS_NEW_SEEN = "car_whats_new_seen_code"
     internal const val KEY_AUTO_IMMERSIVE = "car_auto_immersive_delay"
+    internal const val KEY_PHONE_APPS_VIRTUAL = "car_phone_apps_virtual"
 
     /** How many shortcuts the nav bar makes room for; a driver reaching for one needs it to
      * still be on the bar, not off the edge of a long list. */
@@ -218,6 +219,16 @@ internal const val KEY_LOCATION_WARNING = "car_location_warning"
     fun setAutoImmersiveDelay(delay: AutoImmersiveDelay) {
         autoImmersiveFlow.value = delay
         AppSettings.putString(app, KEY_AUTO_IMMERSIVE, delay.name)
+    }
+
+    private val phoneAppsVirtualFlow = MutableStateFlow(false)
+
+    /** r236: phone apps on a Shizuku virtual display; experimental, default off. */
+    val phoneAppsVirtual: StateFlow<Boolean> = phoneAppsVirtualFlow
+
+    fun setPhoneAppsVirtual(on: Boolean) {
+        phoneAppsVirtualFlow.value = on
+        AppSettings.putString(app, KEY_PHONE_APPS_VIRTUAL, on.toString())
     }
 
     private val whatsNewFlow = MutableStateFlow(true)
@@ -620,6 +631,7 @@ internal const val KEY_LOCATION_WARNING = "car_location_warning"
             runCatching { Units.valueOf(it) }.getOrNull()
         }
         autoImmersiveFlow.value = AutoImmersiveDelay.fromStored(AppSettings.getString(app, KEY_AUTO_IMMERSIVE, ""))
+        phoneAppsVirtualFlow.value = AppSettings.getString(app, KEY_PHONE_APPS_VIRTUAL, "false") == "true"
         whatsNewFlow.value = AppSettings.getString(app, KEY_WHATS_NEW, "true") == "true"
         whatsNewSeenFlow.value = lenientParse(KEY_WHATS_NEW_SEEN, AppSettings.getString(app, KEY_WHATS_NEW_SEEN, "0"), 0) { it.toIntOrNull() }
         // Voice shortcuts (r19) live in the same prefs; loading them here means the car

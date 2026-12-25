@@ -1,7 +1,7 @@
-AutoSpace 0.5.0-beta.26 is the twenty-sixth public beta — a prerelease, on the beta line.
+AutoSpace 0.5.0-beta.27 is the twenty-seventh public beta — a prerelease, on the beta line.
 
 ## New features
-- Auto-immersive fullscreen: an open app or surface now fills the whole display after a few seconds without a touch, with the side rail faded away and an Exit fullscreen button left reachable. Any touch, that button, or the head-unit BACK brings the rail back. Pick Off, 5, 8 or 10 seconds in Settings under Appearance; 8 is the default. It never starts while the keyboard, Settings, a dialog or sheet, a navigation maneuver card, or the passenger question is up, and leaving a surface always brings the rail back.
+- Experimental, off by default: phone apps on the car screen. Turn on "Phone apps on car screen (experimental)" in Settings under Screen & sharing, with Shizuku installed, running and granted on the phone, and a Phone apps tile appears in Apps. Pick an app and it opens on a car-sized display created through Shizuku instead of mirroring the phone, with Back, Apps and Close beside it and touches forwarded to the app. Some apps will not open on a second display, DRM and secure-window apps such as banking show black, the phone keyboard may not appear, and rotation is best-effort. While the car is moving the passenger question applies, exactly as in the browser, and auto-immersive never covers it.
 
 ## Bug fixes
 - Various bug fixes and stability improvements.

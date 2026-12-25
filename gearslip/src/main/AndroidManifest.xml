@@ -106,6 +106,8 @@
          LAUNCHER query below to find, so the setup guide's Android Auto check needs this to see
          whether the package is installed at all. -->
     <package android:name="com.google.android.projection.gearhead" />
+    <!-- r236: Shizuku presence for the phone-apps experiment; visibility only. -->
+    <package android:name="moe.shizuku.privileged.api" />
     <!-- The opt-in usage note names the OS: GrapheneOS's setup app and /e/OS's app store give
          them away (UsageStats.osName). -->
     <package android:name="app.grapheneos.setupwizard" />
@@ -372,6 +374,16 @@
         android:label="${appLabel}"
         android:supportsRtl="true"
         android:theme="@style/Theme.AutoSpace">
+
+        <!-- r236: Shizuku delivers its binder through this provider; the
+             authority must be exactly the package plus .shizuku or the
+             bridge never connects. -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

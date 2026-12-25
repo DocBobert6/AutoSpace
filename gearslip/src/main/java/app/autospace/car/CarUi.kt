@@ -376,6 +376,7 @@ fun CarUi(previewTheme: PreviewThemeOverride? = null) {
                     AutoImmersiveState.immersive.value &&
                         !AutoImmersiveState.browserGateOpen.value &&
                         !AutoImmersiveState.playerGateOpen.value &&
+                        !AutoImmersiveState.phoneAppsGateOpen.value &&
                         !MiniVideoState.gateOpen.value -> AutoImmersiveState.touch()
                     VoiceReply.state.value.phase != VoiceReply.Phase.IDLE -> VoiceReply.cancel()
                     else -> navigator.back()
@@ -508,12 +509,13 @@ fun CarUi(previewTheme: PreviewThemeOverride? = null) {
                 val browserGate by AutoImmersiveState.browserGateOpen.collectAsState()
                 val playerGate by AutoImmersiveState.playerGateOpen.collectAsState()
                 val miniGate by MiniVideoState.gateOpen.collectAsState()
+                val phoneAppsGate by AutoImmersiveState.phoneAppsGateOpen.collectAsState()
                 val browserSheet by AutoImmersiveState.browserSheetOpen.collectAsState()
                 val whatsNewOpen by CarSettings.whatsNewOpen.collectAsState()
                 val navTemplate by CarServices.nav.template.collectAsState()
                 val routing = (navTemplate as? NavigationTemplate)?.navigationInfo as? RoutingInfo
                 val maneuverNeeded = routing != null && (routing.isLoading || routing.currentStep != null)
-                val gateUnanswered = browserGate || playerGate || miniGate
+                val gateUnanswered = browserGate || playerGate || miniGate || phoneAppsGate
                 val surfaceEligible = screen != CarScreen.Settings && safetyWarningSeen
                 val settingsOrDialogOpen = screen == CarScreen.Settings || !safetyWarningSeen ||
                     navigator.appMenu != null || navigator.iconPickerFor != null ||

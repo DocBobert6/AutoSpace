@@ -177,10 +177,11 @@ internal object LauncherCache {
 internal fun rememberAllEntries(): List<Entry> {
     val context = LocalContext.current
     val installed by LauncherCache.state.collectAsState()
+    val phoneAppsVirtual by CarSettings.phoneAppsVirtual.collectAsState()
     LaunchedEffect(context) {
         if (LauncherCache.entries == null) withContext(Dispatchers.IO) { LauncherCache.load(context) }
     }
-    return remember(installed) {
+    return remember(installed, phoneAppsVirtual) {
         BuiltInApps.entries + installed.orEmpty()
     }
 }
