@@ -117,6 +117,7 @@ internal const val KEY_LOCATION_WARNING = "car_location_warning"
     internal const val KEY_UNITS = "car_units"
     internal const val KEY_WHATS_NEW = "car_whats_new_after_updates"
     internal const val KEY_WHATS_NEW_SEEN = "car_whats_new_seen_code"
+    internal const val KEY_AUTO_IMMERSIVE = "car_auto_immersive_delay"
 
     /** How many shortcuts the nav bar makes room for; a driver reaching for one needs it to
      * still be on the bar, not off the edge of a long list. */
@@ -208,6 +209,16 @@ internal const val KEY_LOCATION_WARNING = "car_location_warning"
 
     val units: StateFlow<Units> = unitsFlow
 
+
+    private val autoImmersiveFlow = MutableStateFlow(AutoImmersiveDelay.SEC8)
+
+    /** r235: idle stretch before an open surface goes immersive; default 8 seconds. */
+    val autoImmersiveDelay: StateFlow<AutoImmersiveDelay> = autoImmersiveFlow
+
+    fun setAutoImmersiveDelay(delay: AutoImmersiveDelay) {
+        autoImmersiveFlow.value = delay
+        AppSettings.putString(app, KEY_AUTO_IMMERSIVE, delay.name)
+    }
 
     private val whatsNewFlow = MutableStateFlow(true)
     private val whatsNewSeenFlow = MutableStateFlow(0)
@@ -608,6 +619,7 @@ internal const val KEY_LOCATION_WARNING = "car_location_warning"
         unitsFlow.value = lenientParse(KEY_UNITS, AppSettings.getString(app, KEY_UNITS, Units.AUTO.name), Units.AUTO) {
             runCatching { Units.valueOf(it) }.getOrNull()
         }
+        autoImmersiveFlow.value = AutoImmersiveDelay.fromStored(AppSettings.getString(app, KEY_AUTO_IMMERSIVE, ""))
         whatsNewFlow.value = AppSettings.getString(app, KEY_WHATS_NEW, "true") == "true"
         whatsNewSeenFlow.value = lenientParse(KEY_WHATS_NEW_SEEN, AppSettings.getString(app, KEY_WHATS_NEW_SEEN, "0"), 0) { it.toIntOrNull() }
         // Voice shortcuts (r19) live in the same prefs; loading them here means the car

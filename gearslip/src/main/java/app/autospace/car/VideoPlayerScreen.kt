@@ -610,6 +610,11 @@ fun VideoPlayerScreen(urls: List<String>, titles: List<String?>, startIndex: Int
     var gateOpen by remember { mutableStateOf(CarMotion.moving) }
     var passengerAllowed by remember { mutableStateOf(false) }
     var driverAnswered by remember { mutableStateOf(false) }
+    // r235: an unanswered gate blocks auto-immersive and exits it.
+    androidx.compose.runtime.SideEffect { AutoImmersiveState.setPlayerGateOpen(gateOpen) }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { AutoImmersiveState.setPlayerGateOpen(false) }
+    }
     LaunchedEffect(moving) {
         if (!moving) { gateOpen = false; driverAnswered = false }
         else if (playerGateShouldOpen(moving, passengerAllowed, driverAnswered)) {

@@ -238,7 +238,7 @@ fun CarUi(previewTheme: PreviewThemeOverride? = null) {
         }
     }
     // The knob counts as a touch: the map's buttons can't be found while they're faded out.
-    LaunchedEffect(controlsWake) { CarKeys.focusMoves.collect { controlsWake.touch() } }
+    LaunchedEffect(controlsWake) { CarKeys.focusMoves.collect { controlsWake.touch(); AutoImmersiveState.touch() } }
     // Auto night re-evaluates once a minute (sunrise/sunset and schedule
     // windows only change with the clock; no fresh location fix is taken).
     LaunchedEffect(Unit) {
@@ -369,6 +369,14 @@ fun CarUi(previewTheme: PreviewThemeOverride? = null) {
             when (key) {
                 CarKeys.ScreenKey.BACK -> when {
                     navigator.appMenu != null -> navigator.dismissAppMenu()
+                    // r235: BACK restores chrome from auto-immersive.
+                    // An unanswered passenger gate outranks it: the
+                    // gate's own BACK (browser Yes, player leave)
+                    // runs instead, exactly as before.
+                    AutoImmersiveState.immersive.value &&
+                        !AutoImmersiveState.browserGateOpen.value &&
+                        !AutoImmersiveState.playerGateOpen.value &&
+                        !MiniVideoState.gateOpen.value -> AutoImmersiveState.touch()
                     VoiceReply.state.value.phase != VoiceReply.Phase.IDLE -> VoiceReply.cancel()
                     else -> navigator.back()
                 }
@@ -442,6 +450,7 @@ fun CarUi(previewTheme: PreviewThemeOverride? = null) {
                             while (true) {
                                 awaitPointerEvent(PointerEventPass.Initial)
                                 controlsWake.touch()
+                                AutoImmersiveState.touch()
                             }
                         }
                     },
@@ -490,7 +499,35 @@ fun CarUi(previewTheme: PreviewThemeOverride? = null) {
                 // lives in gameImmersiveHidesChrome (pinned by
                 // GameImmersiveTest); this line applies it.
                 val gameImmersiveHide = gameImmersiveHidesChrome(screen is CarScreen.App && screen.id == "games", gameImmersive)
-                val barVisible = !keyboardVisible && !playerImmersiveHide && !browserImmersiveHide && !gameImmersiveHide && !mirrorActive
+                // r235 auto-immersive: any open surface except
+                // Settings earns fullscreen after the idle stretch.
+                // Blockers: keyboard, Settings/dialogs/sheets,
+                // a guidance maneuver card, an unanswered gate.
+                val autoDelay by CarSettings.autoImmersiveDelay.collectAsState()
+                val autoImmersive by AutoImmersiveState.immersive.collectAsState()
+                val browserGate by AutoImmersiveState.browserGateOpen.collectAsState()
+                val playerGate by AutoImmersiveState.playerGateOpen.collectAsState()
+                val miniGate by MiniVideoState.gateOpen.collectAsState()
+                val browserSheet by AutoImmersiveState.browserSheetOpen.collectAsState()
+                val whatsNewOpen by CarSettings.whatsNewOpen.collectAsState()
+                val navTemplate by CarServices.nav.template.collectAsState()
+                val routing = (navTemplate as? NavigationTemplate)?.navigationInfo as? RoutingInfo
+                val maneuverNeeded = routing != null && (routing.isLoading || routing.currentStep != null)
+                val gateUnanswered = browserGate || playerGate || miniGate
+                val surfaceEligible = screen != CarScreen.Settings && safetyWarningSeen
+                val settingsOrDialogOpen = screen == CarScreen.Settings || !safetyWarningSeen ||
+                    navigator.appMenu != null || navigator.iconPickerFor != null ||
+                    BrightnessSheetVisibility.state.value || QuickTilesVisibility.state.value ||
+                    whatsNewOpen || browserSheet
+                AutoImmersiveDriver(
+                    autoDelay, surfaceEligible, keyboardVisible,
+                    settingsOrDialogOpen, maneuverNeeded, gateUnanswered,
+                )
+                // Leaving a surface clears immersive; a surface
+                // never starts immersive, only earns it idle.
+                LaunchedEffect(screen) { AutoImmersiveState.touch() }
+                val autoImmersiveHide = autoImmersive && surfaceEligible && !gateUnanswered
+                val barVisible = !keyboardVisible && !playerImmersiveHide && !browserImmersiveHide && !gameImmersiveHide && !mirrorActive && !autoImmersiveHide
                 // r87: the steering-side rail no longer yields — it owns
                 // a reserved strip at the frame edge (see
                 // NAV_BAR_SIDE_STRIP_WIDTH), so it can never overlap the
@@ -617,19 +654,14 @@ fun CarUi(previewTheme: PreviewThemeOverride? = null) {
                 // draws in the strip. It follows barVisible exactly, so it
                 // hides for the keyboard and the immersive player/browser
                 // and mirror states, like the old bar did.
-                if (sideBarVisible) {
-                    CarSideBar(
-                        navigator,
-                        Modifier.align(sideBarAlignment(sideBarSide)),
-                        meridian = meridianBar,
-                    )
+                AutoImmersiveChromeFade(sideBarVisible, Modifier.align(sideBarAlignment(sideBarSide))) {
+                    CarSideBar(navigator, Modifier, meridian = meridianBar)
                 }
-                if (pillVisible) {
-                    CarMeridianPill(
-                        navigator,
-                        Modifier.align(Alignment.BottomCenter)
-                            .padding(bottom = NAV_BAR_SIDE_FLOAT),
-                    )
+                AutoImmersiveChromeFade(
+                    pillVisible,
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = NAV_BAR_SIDE_FLOAT),
+                ) {
+                    CarMeridianPill(navigator, Modifier)
                 }
                 // Over everything, rail included: a long press on an app, anywhere.
                 AppMenu(navigator, rememberRunningApps(), contentPadding = sideBarContentPadding)
@@ -653,6 +685,7 @@ fun CarUi(previewTheme: PreviewThemeOverride? = null) {
                 }
                 if (BrightnessSheetVisibility.state.value) BrightnessSheet(contentPadding = sideBarContentPadding)
                 if (QuickTilesVisibility.state.value) QuickTilesSheet(contentPadding = sideBarContentPadding, onOpenSettings = { QuickTilesVisibility.close(); navigator.settings() })
+                if (autoImmersiveHide) AutoImmersiveExitPill { AutoImmersiveState.touch() }
                 }
             }
           }

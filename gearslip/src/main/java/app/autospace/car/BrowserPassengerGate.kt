@@ -1,6 +1,7 @@
 package app.autospace.car
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -58,6 +59,10 @@ fun BrowserPassengerGate(
         }
     }
     SideEffect { onGateOpenChanged(gateOpen) }
+    // r235: an unanswered gate blocks auto-immersive and exits it,
+    // so the question is never covered and stays reachable.
+    SideEffect { AutoImmersiveState.setBrowserGateOpen(gateOpen) }
+    DisposableEffect(Unit) { onDispose { AutoImmersiveState.setBrowserGateOpen(false) } }
     if (gateOpen) {
         PassengerGateDialog(
             onDriving = {

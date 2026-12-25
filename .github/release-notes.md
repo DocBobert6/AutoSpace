@@ -1,7 +1,7 @@
-AutoSpace 0.5.0-beta.25 is the twenty-fifth public beta — a prerelease, on the beta line.
+AutoSpace 0.5.0-beta.26 is the twenty-sixth public beta — a prerelease, on the beta line.
 
-## Improvements
-- The passenger check is back everywhere it belongs: opening the browser, a video, the mini video card, or something from the offline library while the car is moving asks "Are you driving?" again, with the same warning and the same two answers. It also asks when the car starts moving with the browser or a video already open. Answering Yes closes the browser or drops the video to audio only; answering that you are a passenger lets the picture stay. Nothing is remembered between visits, and stopping does not take a passenger's answer away.
+## New features
+- Auto-immersive fullscreen: an open app or surface now fills the whole display after a few seconds without a touch, with the side rail faded away and an Exit fullscreen button left reachable. Any touch, that button, or the head-unit BACK brings the rail back. Pick Off, 5, 8 or 10 seconds in Settings under Appearance; 8 is the default. It never starts while the keyboard, Settings, a dialog or sheet, a navigation maneuver card, or the passenger question is up, and leaving a surface always brings the rail back.
 
 ## Bug fixes
 - Various bug fixes and stability improvements.

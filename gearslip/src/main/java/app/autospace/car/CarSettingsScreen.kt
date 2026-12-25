@@ -215,6 +215,7 @@ private fun AppearancePage(keyboardSlot: WebPageKeyboardSlot) {
     val mapTheme by CarSettings.mapTheme.collectAsState()
     val hiddenWidgets by CarSettings.hiddenWidgets.collectAsState()
     val widgetsDismissed by CarSettings.widgetsDismissed.collectAsState()
+    val autoImmersiveDelay by CarSettings.autoImmersiveDelay.collectAsState()
 
     // UI size (Phase 10, correcting Phase 9's display): the slider
     // itself runs 0–100, ship default 50 (mid). 0 is a CAPPED
@@ -526,6 +527,24 @@ private fun AppearancePage(keyboardSlot: WebPageKeyboardSlot) {
         listOf(NightMode.AUTO to "Auto", NightMode.DAY to "Day", NightMode.NIGHT to "Night"),
         night,
     ) { CarSettings.setNightMode(it) }
+
+    // r235: auto-immersive fullscreen. The label, the stored key
+    // (car_auto_immersive_delay) and the CarUi reader are pinned
+    // together by AutoImmersiveTest.
+    ChoiceRow(
+        "Auto-immersive fullscreen",
+        AutoImmersiveDelay.entries.map { it to it.label },
+        autoImmersiveDelay,
+    ) { CarSettings.setAutoImmersiveDelay(it) }
+    Text(
+        "An open app or surface fills the whole display after this long without a touch; " +
+            "the rail fades away and an Exit fullscreen button stays. Any touch, that button, " +
+            "or the head-unit BACK brings the rail back. It never starts while the keyboard, " +
+            "Settings, a dialog or sheet, a navigation maneuver card, or the passenger " +
+            "question is up.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 
     ChoiceRow(
         "Units",

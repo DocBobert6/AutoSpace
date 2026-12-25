@@ -353,6 +353,22 @@ fun WebApp(content: String) {
     // downloads the plan (manifest through the picker, or the
     // largest direct video plus its paired audio file).
     var qualityAsk by remember { mutableStateOf<QualityAsk?>(null) }
+    // r235: any open browser sheet, menu, prompt or dialog blocks
+    // auto-immersive (and exits it) until it closes.
+    androidx.compose.runtime.SideEffect {
+        AutoImmersiveState.setBrowserSheetOpen(
+            menuOpen || customizeOpen || settingsOpen || tabsOpen ||
+                listsSection != null || mediaOpen || findOpen || clearDataOpen ||
+                blockedOpen || searchEngineEditOpen || blockRulesEditOpen ||
+                popupBlockedUrl != null || externalSchemeUrl != null ||
+                httpsWarnUrl != null || longPressTarget != null ||
+                longPressMedia != null || downloadAsk != null ||
+                qualityAsk != null || addressEditing || fieldState != null,
+        )
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { AutoImmersiveState.setBrowserSheetOpen(false) }
+    }
     fun startMediaDownload(tab: GeckoBrowser.GeckoTab, url: String) {
         if (BrowserDownloads.isHlsUrl(url) || BrowserDownloads.isDashUrl(url)) {
             CookieBridge.request(url) { cookie ->
