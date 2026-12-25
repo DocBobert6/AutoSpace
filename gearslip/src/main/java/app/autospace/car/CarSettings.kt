@@ -223,7 +223,7 @@ internal const val KEY_LOCATION_WARNING = "car_location_warning"
 
     private val phoneAppsVirtualFlow = MutableStateFlow(false)
 
-    /** r236: phone apps on a Shizuku virtual display; experimental, default off. */
+    /** r236/r237: phone apps on a Shevery/Shizuku virtual display; experimental, default off. */
     val phoneAppsVirtual: StateFlow<Boolean> = phoneAppsVirtualFlow
 
     fun setPhoneAppsVirtual(on: Boolean) {

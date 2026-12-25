@@ -16,6 +16,12 @@ object Changelog {
 
     val releases = listOf(
         Release(
+            196, "0.5.0-beta.28",
+            listOf(
+                "Phone apps on the car screen now works with Shevery as well as Shizuku. If Shevery is on the phone, start it and turn on Compatibility Stubs in Shevery Settings, then grant AutoSpace when asked; the screens name whichever of the two you actually have, and Shevery is the one named when both are installed. The experiment stays off by default, in Settings under Screen & sharing.",
+            ),
+        ),
+        Release(
             195, "0.5.0-beta.27",
             listOf(
                 "Experimental, off by default: phone apps on the car screen. Turn on Phone apps on car screen in Settings under Screen & sharing, with Shizuku installed, running and granted on the phone, and a Phone apps tile appears in Apps. Pick an app and it opens on a car-sized display instead of mirroring the phone, with Back, Apps and Close beside it and touches sent to the app. Some apps will not open on a second display, DRM and secure-window apps such as banking show black, and the phone keyboard may not appear. While the car is moving the passenger question applies, exactly as in the browser.",

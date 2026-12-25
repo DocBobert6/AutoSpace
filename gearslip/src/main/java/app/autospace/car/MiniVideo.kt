@@ -457,8 +457,12 @@ fun MiniVideoCard(
         // player starts — never two players, never double audio.
         // (clear() preserves a pending switch by design.)
         VideoPositionSync.setSwitch(item.url, player.currentPosition.coerceAtLeast(0L))
+        // r237: capture before clear() resets it, or a private-tab
+        // video expands as non-private and its resume position is
+        // persisted by the full player.
+        val wasPrivate = MiniVideoState.isPrivate
         MiniVideoState.clear()
-        navigator.videoPlayer(listOf(item.url), listOf(item.title), 0, MiniVideoState.isPrivate)
+        navigator.videoPlayer(listOf(item.url), listOf(item.title), 0, wasPrivate)
     }
 
     // r118: press-and-hold drag on the card BODY only — the video

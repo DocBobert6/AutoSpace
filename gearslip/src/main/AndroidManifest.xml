@@ -106,8 +106,12 @@
          LAUNCHER query below to find, so the setup guide's Android Auto check needs this to see
          whether the package is installed at all. -->
     <package android:name="com.google.android.projection.gearhead" />
-    <!-- r236: Shizuku presence for the phone-apps experiment; visibility only. -->
+    <!-- r236/r237: Shizuku and Shevery presence for the phone-apps
+         experiment; visibility only. Shevery delivers the legacy
+         Shizuku binder through its Compatibility Stubs, so the
+         .shizuku provider below serves either one. -->
     <package android:name="moe.shizuku.privileged.api" />
+    <package android:name="com.hamondev.shevery" />
     <!-- The opt-in usage note names the OS: GrapheneOS's setup app and /e/OS's app store give
          them away (UsageStats.osName). -->
     <package android:name="app.grapheneos.setupwizard" />
@@ -375,7 +379,8 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.AutoSpace">
 
-        <!-- r236: Shizuku delivers its binder through this provider; the
+        <!-- r236/r237: Shizuku, or Shevery's Compatibility Stubs,
+             delivers the legacy binder through this provider; the
              authority must be exactly the package plus .shizuku or the
              bridge never connects. -->
         <provider

@@ -134,12 +134,12 @@ class PhoneAppsVirtualService : Binder {
         densityDpi: Int,
         surface: Surface?,
     ): Pair<Int, String?> {
-        val ctx = context ?: return -1 to "The Shizuku service has no context."
+        val ctx = context ?: return -1 to "The shell service has no context."
         if (surface == null || !surface.isValid) return -1 to "The car surface is not ready."
         if (width <= 0 || height <= 0) return -1 to "The car frame has no size yet."
         releaseDisplay()
         val manager = ctx.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
-            ?: return -1 to "No display service in the Shizuku process."
+            ?: return -1 to "No display service in the shell process."
         val display = manager.createVirtualDisplay(
             "AutoSpace phone apps",
             width,
@@ -155,7 +155,7 @@ class PhoneAppsVirtualService : Binder {
     }
 
     private fun launch(component: String): String? {
-        val ctx = context ?: return "The Shizuku service has no context."
+        val ctx = context ?: return "The shell service has no context."
         if (displayId < 0) return "There is no virtual display yet."
         val name = ComponentName.unflattenFromString(component)
             ?: return "That app has no launchable screen."

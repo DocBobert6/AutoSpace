@@ -5,44 +5,90 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * r236 phone-apps experiment: the state decision, the trusted
- * display flags, touch mapping, and the label/key/reader pin.
- * The shell legs themselves (display creation, launch, input)
- * are device checks; what is pinned here is every decision the
- * app process makes before asking Shizuku for anything.
+ * r236/r237 phone-apps experiment: the provider and state
+ * decisions, the trusted display flags, touch mapping, and the
+ * label/key/reader pin. The shell legs themselves (display
+ * creation, launch, input) are device checks; what is pinned
+ * here is every decision the app process makes before asking
+ * Shevery or Shizuku for anything.
  */
 class PhoneAppsVirtualTest {
 
     @Test
-    fun `off wins over every Shizuku state`() {
+    fun `provider decision prefers Shevery when both installed`() {
+        assertEquals(PrivilegeProvider.NONE, privilegeProvider(sheveryInstalled = false, shizukuInstalled = false))
+        assertEquals(PrivilegeProvider.SHEVERY, privilegeProvider(sheveryInstalled = true, shizukuInstalled = false))
+        assertEquals(PrivilegeProvider.SHIZUKU, privilegeProvider(sheveryInstalled = false, shizukuInstalled = true))
+        // Both installed: Shevery is the named provider (r237 default).
+        assertEquals(PrivilegeProvider.SHEVERY, privilegeProvider(sheveryInstalled = true, shizukuInstalled = true))
+        assertEquals("com.hamondev.shevery", SHEVERY_PACKAGE)
+        assertEquals("moe.shizuku.privileged.api", SHIZUKU_PACKAGE)
+    }
+
+    @Test
+    fun `off wins over every provider state`() {
         assertEquals(
             PhoneAppsVirtualState.OFF,
-            phoneAppsVirtualState(enabled = false, shizukuInstalled = true, shizukuRunning = true, granted = true),
+            phoneAppsVirtualState(enabled = false, provider = PrivilegeProvider.SHEVERY, binderRunning = true, granted = true),
         )
         assertEquals(
             PhoneAppsVirtualState.OFF,
-            phoneAppsVirtualState(enabled = false, shizukuInstalled = false, shizukuRunning = false, granted = false),
+            phoneAppsVirtualState(enabled = false, provider = PrivilegeProvider.NONE, binderRunning = false, granted = false),
         )
     }
 
     @Test
-    fun `missing stopped and ungranted are distinct honest states`() {
+    fun `neither installed is missing and names both options`() {
         assertEquals(
-            PhoneAppsVirtualState.SHIZUKU_MISSING,
-            phoneAppsVirtualState(enabled = true, shizukuInstalled = false, shizukuRunning = false, granted = false),
+            PhoneAppsVirtualState.PROVIDER_MISSING,
+            phoneAppsVirtualState(enabled = true, provider = PrivilegeProvider.NONE, binderRunning = false, granted = false),
         )
+        val guidance = providerMissingGuidance()
+        assertTrue(guidance.contains("Shevery"))
+        assertTrue(guidance.contains("Shizuku"))
+        assertTrue(guidance.contains("Compatibility Stubs"))
+    }
+
+    @Test
+    fun `shevery only stopped asks for compatibility stubs`() {
+        val provider = privilegeProvider(sheveryInstalled = true, shizukuInstalled = false)
         assertEquals(
-            PhoneAppsVirtualState.SHIZUKU_STOPPED,
-            phoneAppsVirtualState(enabled = true, shizukuInstalled = true, shizukuRunning = false, granted = false),
+            PhoneAppsVirtualState.PROVIDER_STOPPED,
+            phoneAppsVirtualState(enabled = true, provider = provider, binderRunning = false, granted = false),
         )
+        val guidance = providerStoppedGuidance(provider)
+        assertTrue(guidance.contains("Shevery"))
+        assertTrue(guidance.contains("Compatibility Stubs"))
+        assertTrue(guidance.contains("recheck"))
+    }
+
+    @Test
+    fun `shevery ready and grant label names shevery`() {
+        val provider = privilegeProvider(sheveryInstalled = true, shizukuInstalled = false)
         assertEquals(
             PhoneAppsVirtualState.NEEDS_GRANT,
-            phoneAppsVirtualState(enabled = true, shizukuInstalled = true, shizukuRunning = true, granted = false),
+            phoneAppsVirtualState(enabled = true, provider = provider, binderRunning = true, granted = false),
         )
         assertEquals(
             PhoneAppsVirtualState.READY,
-            phoneAppsVirtualState(enabled = true, shizukuInstalled = true, shizukuRunning = true, granted = true),
+            phoneAppsVirtualState(enabled = true, provider = provider, binderRunning = true, granted = true),
         )
+        assertEquals("Grant in Shevery", providerGrantLabel(provider))
+    }
+
+    @Test
+    fun `shizuku only keeps the shizuku words`() {
+        val provider = privilegeProvider(sheveryInstalled = false, shizukuInstalled = true)
+        assertEquals(
+            PhoneAppsVirtualState.PROVIDER_STOPPED,
+            phoneAppsVirtualState(enabled = true, provider = provider, binderRunning = false, granted = false),
+        )
+        assertEquals(
+            PhoneAppsVirtualState.READY,
+            phoneAppsVirtualState(enabled = true, provider = provider, binderRunning = true, granted = true),
+        )
+        assertEquals("Grant in Shizuku", providerGrantLabel(provider))
+        assertTrue(providerStoppedGuidance(provider).contains("Shizuku"))
     }
 
     @Test

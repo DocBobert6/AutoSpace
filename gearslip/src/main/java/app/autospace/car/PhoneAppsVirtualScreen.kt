@@ -59,7 +59,8 @@ import rikka.shizuku.Shizuku
  * method. The picker lists launcher apps through the manifest
  * MAIN/LAUNCHER queries entry — the same visibility route screen
  * sharing uses — so no QUERY_ALL_PACKAGES is declared. Picking
- * an app binds the Shizuku shell service, creates the trusted
+ * an app binds the shell service (Shizuku, or Shevery through
+ * its Compatibility Stubs — r237), creates the trusted
  * display over this screen's surface, and launches the app onto
  * it; touches on the surface are forwarded to that display, and
  * the rail carries Back, Apps and Close. The passenger gate is
@@ -76,7 +77,8 @@ fun PhoneAppsVirtualScreen() {
     val navigator = LocalCarNavigator.current
     val enabled by CarSettings.phoneAppsVirtual.collectAsState()
     var refreshTick by remember { mutableStateOf(0) }
-    val state = remember(enabled, refreshTick) { ShizukuStatus.state(context, enabled) }
+    val state = remember(enabled, refreshTick) { PrivilegeStatus.state(context, enabled) }
+    val provider = remember(refreshTick) { PrivilegeStatus.provider(context) }
     var runningApp by remember { mutableStateOf<PhoneApp?>(null) }
     var statusLine by remember { mutableStateOf<String?>(null) }
     var gateOpen by remember { mutableStateOf(false) }
@@ -123,9 +125,12 @@ fun PhoneAppsVirtualScreen() {
         when {
             state != PhoneAppsVirtualState.READY -> PhoneAppsVirtualStateCard(
                 state = state,
+                provider = provider,
                 onGrant = {
                     runCatching { Shizuku.requestPermission(SHIZUKU_REQUEST_CODE) }
-                        .onFailure { statusLine = "Shizuku did not answer the grant request." }
+                        .onFailure {
+                            statusLine = "${provider.displayName} did not answer the grant request."
+                        }
                 },
                 onRecheck = { refreshTick++ },
                 statusLine = statusLine,
@@ -173,6 +178,7 @@ fun PhoneAppsVirtualScreen() {
 @Composable
 private fun PhoneAppsVirtualStateCard(
     state: PhoneAppsVirtualState,
+    provider: PrivilegeProvider,
     onGrant: () -> Unit,
     onRecheck: () -> Unit,
     statusLine: String?,
@@ -187,21 +193,16 @@ private fun PhoneAppsVirtualStateCard(
                 "This is off" to
                     "Phone apps on the car screen is an experiment and stays off until " +
                     "you turn it on in Settings, under Screen & sharing. It needs " +
-                    "Shizuku running on the phone."
-            PhoneAppsVirtualState.SHIZUKU_MISSING ->
-                "Shizuku is not installed" to
-                    "This experiment runs phone apps on a car-sized display created " +
-                    "through Shizuku, with the shell user's rights. Install Shizuku " +
-                    "on the phone, start it, then come back. No root is needed."
-            PhoneAppsVirtualState.SHIZUKU_STOPPED ->
-                "Shizuku is not running" to
-                    "Shizuku is installed but its service is stopped. Open Shizuku " +
-                    "on the phone and start it — after a reboot it needs starting " +
-                    "again — then recheck."
+                    "Shevery or Shizuku running on the phone."
+            PhoneAppsVirtualState.PROVIDER_MISSING ->
+                "Shevery or Shizuku is not installed" to providerMissingGuidance()
+            PhoneAppsVirtualState.PROVIDER_STOPPED ->
+                "${provider.displayName} is not running" to providerStoppedGuidance(provider)
             PhoneAppsVirtualState.NEEDS_GRANT ->
-                "Shizuku needs your grant" to
-                    "Shizuku is running. Grant AutoSpace in Shizuku so it may create " +
-                    "the car display and send touches to it. Nothing runs until you do."
+                "${provider.displayName} needs your grant" to
+                    "${provider.displayName} is running. Grant AutoSpace in " +
+                    "${provider.displayName} so it may create the car display and " +
+                    "send touches to it. Nothing runs until you do."
             PhoneAppsVirtualState.READY ->
                 "Ready" to ""
         }
@@ -222,7 +223,7 @@ private fun PhoneAppsVirtualStateCard(
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             if (state == PhoneAppsVirtualState.NEEDS_GRANT) {
                 GsButton(onClick = onGrant, modifier = Modifier.height(56.dp)) {
-                    Text("Grant in Shizuku", style = MaterialTheme.typography.titleMedium)
+                    Text(providerGrantLabel(provider), style = MaterialTheme.typography.titleMedium)
                 }
             }
             if (state != PhoneAppsVirtualState.OFF) {
@@ -441,7 +442,7 @@ private fun PhoneAppsVirtualStage(
 
 /**
  * The Settings section (Screen & sharing): the default-off
- * switch, the live Shizuku state, the grant button, and the
+ * switch, the live provider state, the grant button, and the
  * ceilings. The label here, the stored key and the screen's
  * reader are pinned together by test.
  */
@@ -450,12 +451,18 @@ fun PhoneAppsVirtualSettingsSection() {
     val context = LocalContext.current
     val enabled by CarSettings.phoneAppsVirtual.collectAsState()
     var refreshTick by remember { mutableStateOf(0) }
-    val state = remember(enabled, refreshTick) { ShizukuStatus.state(context, enabled) }
+    val state = remember(enabled, refreshTick) { PrivilegeStatus.state(context, enabled) }
+    val provider = remember(refreshTick) { PrivilegeStatus.provider(context) }
 
     DisposableEffect(Unit) {
         val listener = Shizuku.OnRequestPermissionResultListener { _, _ -> refreshTick++ }
         runCatching { Shizuku.addRequestPermissionResultListener(listener) }
-        onDispose { runCatching { Shizuku.removeRequestPermissionResultListener(listener) } }
+        val binderListener = Shizuku.OnBinderReceivedListener { refreshTick++ }
+        runCatching { Shizuku.addBinderReceivedListenerSticky(binderListener) }
+        onDispose {
+            runCatching { Shizuku.removeRequestPermissionResultListener(listener) }
+            runCatching { Shizuku.removeBinderReceivedListener(binderListener) }
+        }
     }
 
     GsGroupedCard(Modifier.fillMaxWidth()) {
@@ -467,7 +474,7 @@ fun PhoneAppsVirtualSettingsSection() {
                 Text(PHONE_APPS_VIRTUAL_LABEL, style = MaterialTheme.typography.titleMedium)
                 Text(
                     "Opens a chosen phone app on a car-sized display through " +
-                        "Shizuku, instead of mirroring the phone. Off by default; " +
+                        "Shevery or Shizuku, instead of mirroring the phone. Off by default; " +
                         "the Phone apps tile appears in Apps only while this is on.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -480,14 +487,15 @@ fun PhoneAppsVirtualSettingsSection() {
     if (enabled) {
         val status = when (state) {
             PhoneAppsVirtualState.OFF -> ""
-            PhoneAppsVirtualState.SHIZUKU_MISSING ->
-                "Shizuku is not installed on the phone. Install it and start it; no root is needed."
-            PhoneAppsVirtualState.SHIZUKU_STOPPED ->
-                "Shizuku is installed but not running. Open Shizuku and start it — after a reboot it needs starting again."
+            PhoneAppsVirtualState.PROVIDER_MISSING ->
+                "Neither Shevery nor Shizuku is installed on the phone. " +
+                    providerMissingGuidance()
+            PhoneAppsVirtualState.PROVIDER_STOPPED -> providerStoppedGuidance(provider)
             PhoneAppsVirtualState.NEEDS_GRANT ->
-                "Shizuku is running but has not granted AutoSpace yet."
+                "${provider.displayName} is running but has not granted AutoSpace yet."
             PhoneAppsVirtualState.READY ->
-                "Shizuku is running and AutoSpace is granted. Open Apps, then Phone apps."
+                "${provider.displayName} is running and AutoSpace is granted. " +
+                    "Open Apps, then Phone apps."
         }
         Text(
             status + " " + phoneAppsVirtualCeilings(),
@@ -499,19 +507,29 @@ fun PhoneAppsVirtualSettingsSection() {
                 GsButton(
                     onClick = { runCatching { Shizuku.requestPermission(SHIZUKU_REQUEST_CODE) } },
                     modifier = Modifier.height(56.dp),
-                ) { Text("Grant in Shizuku", style = MaterialTheme.typography.titleMedium) }
+                ) { Text(providerGrantLabel(provider), style = MaterialTheme.typography.titleMedium) }
             }
             GsButton(
                 onClick = { refreshTick++ },
                 tone = GsTone.Tonal,
                 modifier = Modifier.height(56.dp),
-            ) { Text("Recheck Shizuku", style = MaterialTheme.typography.titleMedium) }
+            ) {
+                Text(
+                    if (provider == PrivilegeProvider.NONE) "Recheck"
+                    else "Recheck ${provider.displayName}",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
         }
     }
 }
 
-/** True when Shizuku's grant is already held; kept beside the request code it pairs with. */
+/**
+ * True when the provider's grant is already held; kept beside
+ * the request code it pairs with. The grant check itself goes
+ * through the legacy binder either provider delivers.
+ */
 fun phoneAppsVirtualGranted(): Boolean =
-    ShizukuStatus.granted() &&
+    PrivilegeStatus.granted() &&
         runCatching { Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED }
             .getOrDefault(false)

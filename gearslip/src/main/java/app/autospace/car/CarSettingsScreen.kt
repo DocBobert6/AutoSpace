@@ -947,7 +947,7 @@ private fun ScreenAndSharingPage() {
         listOf(MirrorFit.FIT to "Fit (letterbox)", MirrorFit.FILL to "Fill (crop)"),
         mirrorFit,
     ) { CarSettings.setMirrorFit(it) }
-    // r236: phone apps through Shizuku, experimental and off by
+    // r236/r237: phone apps through Shevery/Shizuku, experimental and off by
     // default. The section lives with the screen it opens so this
     // page does not grow; the label, key and reader are test-pinned.
     PhoneAppsVirtualSettingsSection()

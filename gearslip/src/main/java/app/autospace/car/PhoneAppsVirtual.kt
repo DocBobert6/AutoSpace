@@ -26,9 +26,19 @@ import rikka.shizuku.Shizuku
  * own projected frame, so the virtual display renders into a
  * SurfaceView inside that frame.
  *
- * Ceilings, labelled in the UI as well as here: Shizuku must be
- * installed, running and granted (it stops at every reboot until
- * started again); DRM and secure-window apps (banking, some
+ * r237: Shevery is supported as well as Shizuku, by the legacy
+ * route: Shevery's Compatibility Stubs deliver the same legacy
+ * Shizuku binder through the ${applicationId}.shizuku provider
+ * already declared, so the proven UserService below is reused
+ * unchanged. Shevery's native API would need its own Maven repo,
+ * provider and permission and is unproven here, so it is not
+ * used. Either provider may deliver the binder; Shevery is
+ * preferred for naming and guidance when both are installed.
+ *
+ * Ceilings, labelled in the UI as well as here: Shevery or
+ * Shizuku must be installed, running and granted (it stops at
+ * every reboot until started again); DRM and secure-window apps
+ * (banking, some
  * video) show black; the phone keyboard (IME) may not appear on
  * the virtual display; rotation and resize are best-effort — the
  * display is created at the car frame's size and resized with
@@ -41,18 +51,74 @@ const val PHONE_APPS_VIRTUAL_LABEL = "Phone apps on car screen (experimental)"
 /** Shizuku's own package, named in the manifest queries so its presence is visible. */
 const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
 
+/** Shevery's package, likewise named in the manifest queries (r237). */
+const val SHEVERY_PACKAGE = "com.hamondev.shevery"
+
+/**
+ * Which privilege provider the phone has (r237). SHEVERY and
+ * SHIZUKU both deliver the legacy binder this feature speaks;
+ * NONE means neither app is installed.
+ */
+enum class PrivilegeProvider(val displayName: String) {
+    SHEVERY("Shevery"),
+    SHIZUKU("Shizuku"),
+    NONE("Shevery or Shizuku"),
+}
+
+/**
+ * The provider decision, pure: Shevery is preferred when both
+ * are installed (the default Robert's own phone needs), then
+ * Shizuku, then neither.
+ */
+fun privilegeProvider(sheveryInstalled: Boolean, shizukuInstalled: Boolean): PrivilegeProvider =
+    when {
+        sheveryInstalled -> PrivilegeProvider.SHEVERY
+        shizukuInstalled -> PrivilegeProvider.SHIZUKU
+        else -> PrivilegeProvider.NONE
+    }
+
+/** The grant button names the actual provider (r237). */
+fun providerGrantLabel(provider: PrivilegeProvider): String =
+    "Grant in ${provider.displayName}"
+
+/**
+ * Guidance when a provider is installed but no binder arrived.
+ * For Shevery the missing piece is usually its Compatibility
+ * Stubs switch, which is what delivers the legacy binder.
+ */
+fun providerStoppedGuidance(provider: PrivilegeProvider): String = when (provider) {
+    PrivilegeProvider.SHEVERY ->
+        "Shevery is installed but AutoSpace has not received its binder. " +
+            "Start Shevery on the phone, enable Compatibility Stubs in " +
+            "Shevery Settings (the legacy Shizuku apps support), then recheck. " +
+            "After a reboot Shevery needs starting again."
+    PrivilegeProvider.SHIZUKU ->
+        "Shizuku is installed but its service is stopped. Open Shizuku " +
+            "on the phone and start it — after a reboot it needs starting " +
+            "again — then recheck."
+    PrivilegeProvider.NONE ->
+        "Install Shevery or Shizuku on the phone, start it, then recheck."
+}
+
+/** Guidance when neither provider is installed: both options named (r237). */
+fun providerMissingGuidance(): String =
+    "This experiment runs phone apps on a car-sized display created " +
+        "through Shevery or Shizuku, with the shell user's rights. " +
+        "Install Shevery (and enable Compatibility Stubs in its Settings) " +
+        "or Shizuku on the phone, start it, then come back. No root is needed."
+
 /** Where the spike stands before any app is picked. Pure, so every state is testable. */
 enum class PhoneAppsVirtualState {
-    /** The setting is off; nothing Shizuku-related has been touched. */
+    /** The setting is off; no provider has been touched. */
     OFF,
 
-    /** Shizuku is not installed on the phone. */
-    SHIZUKU_MISSING,
+    /** Neither Shevery nor Shizuku is installed on the phone. */
+    PROVIDER_MISSING,
 
-    /** Shizuku is installed but its service is not running. */
-    SHIZUKU_STOPPED,
+    /** A provider is installed but its binder has not arrived. */
+    PROVIDER_STOPPED,
 
-    /** Shizuku is running but AutoSpace has not been granted. */
+    /** The binder is live but AutoSpace has not been granted. */
     NEEDS_GRANT,
 
     /** Granted: the picker may open. */
@@ -62,13 +128,13 @@ enum class PhoneAppsVirtualState {
 /** The state decision, in one place: off wins, then missing, stopped, grant, ready. */
 fun phoneAppsVirtualState(
     enabled: Boolean,
-    shizukuInstalled: Boolean,
-    shizukuRunning: Boolean,
+    provider: PrivilegeProvider,
+    binderRunning: Boolean,
     granted: Boolean,
 ): PhoneAppsVirtualState = when {
     !enabled -> PhoneAppsVirtualState.OFF
-    !shizukuInstalled -> PhoneAppsVirtualState.SHIZUKU_MISSING
-    !shizukuRunning -> PhoneAppsVirtualState.SHIZUKU_STOPPED
+    provider == PrivilegeProvider.NONE -> PhoneAppsVirtualState.PROVIDER_MISSING
+    !binderRunning -> PhoneAppsVirtualState.PROVIDER_STOPPED
     !granted -> PhoneAppsVirtualState.NEEDS_GRANT
     else -> PhoneAppsVirtualState.READY
 }
@@ -149,12 +215,25 @@ object PhoneAppsVirtualProtocol {
     const val DESTROY = 16777115
 }
 
-/** Live Shizuku answers, each guarded: calling Shizuku with no binder throws. */
-object ShizukuStatus {
-    fun installed(context: Context): Boolean = runCatching {
-        context.packageManager.getPackageInfo(SHIZUKU_PACKAGE, 0)
+/**
+ * Live provider answers, each guarded: calling the legacy API
+ * with no binder throws. The binder itself is provider-neutral —
+ * Shizuku, or Shevery's Compatibility Stubs, delivers it through
+ * the same .shizuku provider — so ping/grant go through the
+ * Shizuku client either way (r237).
+ */
+object PrivilegeStatus {
+    private fun packageInstalled(context: Context, packageName: String): Boolean = runCatching {
+        context.packageManager.getPackageInfo(packageName, 0)
         true
     }.getOrDefault(false)
+
+    fun sheveryInstalled(context: Context): Boolean = packageInstalled(context, SHEVERY_PACKAGE)
+
+    fun shizukuInstalled(context: Context): Boolean = packageInstalled(context, SHIZUKU_PACKAGE)
+
+    fun provider(context: Context): PrivilegeProvider =
+        privilegeProvider(sheveryInstalled(context), shizukuInstalled(context))
 
     fun running(): Boolean = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
 
@@ -163,13 +242,13 @@ object ShizukuStatus {
     }.getOrDefault(false)
 
     fun state(context: Context, enabled: Boolean): PhoneAppsVirtualState =
-        phoneAppsVirtualState(enabled, installed(context), running(), granted())
+        phoneAppsVirtualState(enabled, provider(context), running(), granted())
 }
 
 /**
  * The app-process half: binds the shell UserService and speaks
  * the parcel protocol to it. One session at a time; every call
- * is guarded so a dead Shizuku or a denied grant reads as an
+ * is guarded so a dead provider or a denied grant reads as an
  * honest error string, never a crash.
  */
 object PhoneAppsVirtualClient {
@@ -202,19 +281,20 @@ object PhoneAppsVirtualClient {
             onResult(null)
             return
         }
-        if (!ShizukuStatus.running()) {
-            onResult("Shizuku is not running.")
+        val providerName = PrivilegeStatus.provider(context).displayName
+        if (!PrivilegeStatus.running()) {
+            onResult("$providerName is not running.")
             return
         }
-        if (!ShizukuStatus.granted()) {
-            onResult("Shizuku has not granted AutoSpace yet.")
+        if (!PrivilegeStatus.granted()) {
+            onResult("$providerName has not granted AutoSpace yet.")
             return
         }
         val conn = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
                 binder = service
                 GearslipLog.i("phone apps: shell service connected")
-                onResult(if (service == null) "Shizuku returned no service." else null)
+                onResult(if (service == null) "The shell service did not start." else null)
             }
 
             override fun onServiceDisconnected(name: ComponentName?) {
@@ -227,13 +307,13 @@ object PhoneAppsVirtualClient {
         runCatching { Shizuku.bindUserService(args(context), conn) }
             .onFailure {
                 connection = null
-                onResult("Could not start the Shizuku service: ${it.message}")
+                onResult("Could not start the shell service: ${it.message}")
             }
     }
 
     /** Creates the trusted display over [surface]; returns an error in words, or null. */
     fun createDisplay(width: Int, height: Int, densityDpi: Int, surface: Surface): String? {
-        val target = binder ?: return "The Shizuku service is not connected."
+        val target = binder ?: return "The shell service is not connected."
         val data = Parcel.obtain()
         val reply = Parcel.obtain()
         return try {
@@ -262,7 +342,7 @@ object PhoneAppsVirtualClient {
 
     /** Launches [component] (package/class) on the virtual display. */
     fun launch(component: String): String? {
-        val target = binder ?: return "The Shizuku service is not connected."
+        val target = binder ?: return "The shell service is not connected."
         if (displayId < 0) return "There is no virtual display yet."
         val data = Parcel.obtain()
         val reply = Parcel.obtain()
@@ -362,7 +442,7 @@ object PhoneAppsVirtualClient {
         val conn = connection
         connection = null
         binder = null
-        if (conn != null && ShizukuStatus.running()) {
+        if (conn != null && PrivilegeStatus.running()) {
             runCatching { Shizuku.unbindUserService(args(context), conn, true) }
         }
     }

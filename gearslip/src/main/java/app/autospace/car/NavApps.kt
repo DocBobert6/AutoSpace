@@ -110,7 +110,7 @@ internal object BuiltInApps {
     val ScreenSharing = BuiltInApp("phone", "Screen sharing", Icons.Filled.Share, CarScreen.App("phone")) { it.open("phone") }
     val Phone = BuiltInApp("dialer", "Phone", Icons.Filled.Call, CarScreen.App("dialer")) { it.open("dialer") }
 
-    /** r236: phone apps through Shizuku; the tile exists only while the setting is on. */
+    /** r236/r237: phone apps through Shevery/Shizuku; the tile exists only while the setting is on. */
     val PhoneAppsVirtual = BuiltInApp("phoneapps", "Phone apps", Icons.Filled.Apps, CarScreen.App("phoneapps")) { it.open("phoneapps") }
 
     val VehicleData = BuiltInApp("vehicle", "Vehicle data", Icons.Filled.Info, CarScreen.VehicleData) { it.vehicleData() }
