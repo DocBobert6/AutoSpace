@@ -92,12 +92,12 @@ class PhoneAppsVirtualTest {
     }
 
     @Test
-    fun `display flags carry trusted and touch without decorations`() {
+    fun `display flags carry trusted decorations and touch`() {
         val flags = VirtualDisplayFlags.forSdk(35)
         assertTrue(flags and VirtualDisplayFlags.VIRTUAL_DISPLAY_FLAG_TRUSTED != 0)
-        // r240: decorations off — beta.30 showed the phone status
-        // bar and navigation dock overlapping the app.
-        assertEquals(0, flags and VirtualDisplayFlags.SHOULD_SHOW_SYSTEM_DECORATIONS)
+        // r240: decorations kept at Robert's word — back within
+        // the app and system navigation stay reachable.
+        assertTrue(flags and VirtualDisplayFlags.SHOULD_SHOW_SYSTEM_DECORATIONS != 0)
         assertTrue(flags and VirtualDisplayFlags.SUPPORTS_TOUCH != 0)
         assertTrue(flags and VirtualDisplayFlags.PUBLIC != 0)
         assertTrue(flags and VirtualDisplayFlags.OWN_CONTENT_ONLY != 0)
@@ -122,9 +122,10 @@ class PhoneAppsVirtualTest {
             if (flags and VirtualDisplayFlags.ALWAYS_UNLOCKED != 0) {
                 assertTrue(flags and VirtualDisplayFlags.OWN_DISPLAY_GROUP != 0)
             }
-            // Decorations stay off (r240); own focus requires TRUSTED.
-            assertEquals(0, flags and VirtualDisplayFlags.SHOULD_SHOW_SYSTEM_DECORATIONS)
-            if (flags and VirtualDisplayFlags.OWN_FOCUS != 0) {
+            // Decorations and own focus require TRUSTED.
+            if (flags and VirtualDisplayFlags.SHOULD_SHOW_SYSTEM_DECORATIONS != 0 ||
+                flags and VirtualDisplayFlags.OWN_FOCUS != 0
+            ) {
                 assertTrue(flags and VirtualDisplayFlags.VIRTUAL_DISPLAY_FLAG_TRUSTED != 0)
             }
             // Own content only, never auto-mirror (1 shl 4); not secure (1 shl 2).

@@ -188,14 +188,14 @@ fun AutoImmersiveChromeFade(visible: Boolean, modifier: Modifier = Modifier, con
 /** The way back, always reachable while immersive. */
 @Composable
 fun AutoImmersiveExitPill(onExit: () -> Unit) {
-    // Bottom-end, clear of the phone-apps rail (start side) and
-    // of centred app navigation along the bottom edge (r240:
-    // centred, it overlapped the virtual display dock).
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
+    // Top-end, clear of the phone-apps rail (start side) and of
+    // the virtual display's navigation dock along the bottom
+    // edge (r240: bottom-centred, it overlapped that dock).
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopEnd) {
         GsButton(
             onClick = onExit,
             tone = GsTone.Neutral,
-            modifier = Modifier.padding(end = 24.dp, bottom = 24.dp),
+            modifier = Modifier.padding(end = 24.dp, top = 24.dp),
         ) {
             Icon(Icons.Filled.FullscreenExit, null, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))

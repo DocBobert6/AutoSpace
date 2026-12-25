@@ -18,7 +18,7 @@ object Changelog {
         Release(
             199, "0.5.0-beta.31",
             listOf(
-                "Phone apps on the car screen: YouTube opened on the car display in testing, and this build fixes how it looked. The Back, Apps and Close buttons beside the app are wide enough for their labels now, with the app name at the top of that rail. The phone status bar and navigation dock no longer draw over the app — it fills the surface cleanly. The Exit fullscreen button moved to the corner, clear of the app. The experiment stays off by default, in Settings under Screen & sharing.",
+                "Phone apps on the car screen: YouTube opened on the car display in testing, and this build fixes how it looked. The Back, Apps and Close buttons beside the app are wide enough for their labels now, with the app name at the top of that rail, and the rail slides away after a few seconds — a small tab on the left edge brings it back. The phone status bar and navigation dock stay, so going back inside the app keeps working, and the Exit fullscreen button moved to the top corner, clear of the dock. The experiment stays off by default, in Settings under Screen & sharing.",
             ),
         ),
         Release(

@@ -28,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -54,6 +55,7 @@ import app.autospace.car.theme.gsButtonShape
 import app.autospace.mirror.PhoneApp
 import app.autospace.mirror.PhoneApps
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
@@ -244,9 +246,7 @@ private fun PhoneAppsVirtualStateCard(
 fun phoneAppsVirtualCeilings(): String =
     "Experimental: some apps will not open on a second display, DRM and " +
         "secure-window apps (banking, some video) show black, the phone " +
-        "keyboard may not appear, and rotation is best-effort. The app " +
-        "fills the car surface without the phone status or navigation " +
-        "bars. The car " +
+        "keyboard may not appear, and rotation is best-effort. The car " +
         "display stays usable while the phone itself is locked. While the " +
         "car is moving the passenger question applies, exactly as in the browser."
 
@@ -344,8 +344,35 @@ private fun PhoneAppsVirtualStage(
         PhoneAppsVirtualClient.onInjectError = { injectStatus = it }
         onDispose { PhoneAppsVirtualClient.onInjectError = null }
     }
+    // r240 (Robert): the rail must not sit on the left for good.
+    // It hides after about four seconds idle in this mode, and
+    // at once when auto-immersive takes the screen (video
+    // fullscreen); a small slider tab on the left edge brings it
+    // back. Touching the app does not pin it; using the rail
+    // resets the timer. Default flagged: four seconds.
+    var railVisible by remember(app.packageName) { mutableStateOf(true) }
+    var railTick by remember(app.packageName) { mutableStateOf(0) }
+    val immersive by AutoImmersiveState.immersive.collectAsState()
+    LaunchedEffect(immersive) { if (immersive) railVisible = false }
+    LaunchedEffect(railVisible, railTick) {
+        if (railVisible) {
+            delay(4_000)
+            railVisible = false
+        }
+    }
 
     Row(Modifier.fillMaxSize()) {
+      if (!railVisible) {
+        // The slider tab: the only chrome left, on the edge.
+        Box(Modifier.width(28.dp).fillMaxSize(), contentAlignment = Alignment.CenterStart) {
+            GsButton(
+                onClick = { railVisible = true; railTick++ },
+                tone = GsTone.Tonal,
+                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 10.dp),
+                modifier = Modifier.width(28.dp).height(96.dp),
+            ) { Text("›", maxLines = 1, softWrap = false) }
+        }
+      } else {
         // r240: rail sized for its labels. At 96dp with the
         // button's own horizontal padding the labels wrapped
         // ("Ba/ck") on device (beta.30); 140dp, tighter content
@@ -372,6 +399,7 @@ private fun PhoneAppsVirtualStage(
                 )
             }
             PhoneAppsRailButton("Back", Icons.AutoMirrored.Filled.ArrowBack, GsTone.Tonal) {
+                railTick++
                 PhoneAppsVirtualClient.key(KeyEvent.KEYCODE_BACK)
             }
             PhoneAppsRailButton("Apps", Icons.Filled.Apps, GsTone.Tonal, onApps)
@@ -384,6 +412,7 @@ private fun PhoneAppsVirtualStage(
                 )
             }
         }
+      }
         AndroidView(
             modifier = Modifier.weight(1f).fillMaxSize(),
             factory = { viewContext ->
