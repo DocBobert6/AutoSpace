@@ -128,6 +128,8 @@ class PhoneAppsVirtualTest {
             ) {
                 assertTrue(flags and VirtualDisplayFlags.VIRTUAL_DISPLAY_FLAG_TRUSTED != 0)
             }
+            // Landscape lock (r240): no rotates-with-content (1 shl 7).
+            assertEquals(0, flags and VirtualDisplayFlags.ROTATES_WITH_CONTENT)
             // Own content only, never auto-mirror (1 shl 4); not secure (1 shl 2).
             assertEquals(0, flags and (1 shl 4))
             assertEquals(0, flags and (1 shl 2))

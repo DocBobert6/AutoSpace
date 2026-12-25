@@ -198,7 +198,7 @@ fun phoneAppsVirtualState(
  * display is private to its owner), PRESENTATION (presentation
  * category), OWN_CONTENT_ONLY (never mirror the phone; excludes
  * AUTO_MIRROR), SUPPORTS_TOUCH (injected touches land),
- * ROTATES_WITH_CONTENT (app rotation), DESTROY_CONTENT_ON_REMOVAL
+ * DESTROY_CONTENT_ON_REMOVAL
  * (no orphaned tasks), SHOULD_SHOW_SYSTEM_DECORATIONS (status
  * bar and navigation dock kept at Robert's word, r240: back
  * within the app and system navigation must stay reachable;
@@ -216,6 +216,10 @@ fun phoneAppsVirtualState(
  * SHOW_WHEN_LOCKED_INSECURE" on device (beta.29); locked-phone
  * use comes from ALWAYS_UNLOCKED instead. SECURE is absent, so
  * DRM/secure windows stay black, as the UI states.
+ * ROTATES_WITH_CONTENT is deliberately absent (r240): the
+ * display is created at the car frame's landscape size and
+ * stays landscape; a portrait-locked app letterboxes inside
+ * it instead of rotating the car display.
  * Decorations geometry (r240): the display is created at the
  * surface's exact size beside the rail, so the status bar and
  * dock occupy their own bands inside that rect and the app
@@ -239,8 +243,7 @@ object VirtualDisplayFlags {
     /** The flag set for [sdkInt]; newer flags are only sent where the platform knows them. */
     fun forSdk(sdkInt: Int): Int {
         var flags = PUBLIC or PRESENTATION or OWN_CONTENT_ONLY or
-            SUPPORTS_TOUCH or
-            ROTATES_WITH_CONTENT or DESTROY_CONTENT_ON_REMOVAL or
+            SUPPORTS_TOUCH or DESTROY_CONTENT_ON_REMOVAL or
             SHOULD_SHOW_SYSTEM_DECORATIONS or VIRTUAL_DISPLAY_FLAG_TRUSTED or
             OWN_DISPLAY_GROUP or ALWAYS_UNLOCKED
         if (sdkInt >= 34) flags = flags or OWN_FOCUS

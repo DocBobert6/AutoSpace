@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -354,11 +355,23 @@ private fun PhoneAppsVirtualStage(
     var railTick by remember(app.packageName) { mutableStateOf(0) }
     val immersive by AutoImmersiveState.immersive.collectAsState()
     LaunchedEffect(immersive) { if (immersive) railVisible = false }
+    val immersiveDelay by CarSettings.autoImmersiveDelay.collectAsState()
     LaunchedEffect(railVisible, railTick) {
         if (railVisible) {
             delay(4_000)
             railVisible = false
+            // AutoSpace's own chrome hides on the same idle
+            // beat, unless the driver turned auto-immersive off.
+            if (immersiveDelay != AutoImmersiveDelay.OFF) {
+                AutoImmersiveState.enter()
+            }
         }
+    }
+    // Keep the screen awake while a phone app is foreground.
+    val stageView = LocalView.current
+    DisposableEffect(stageView) {
+        stageView.keepScreenOn = true
+        onDispose { stageView.keepScreenOn = false }
     }
 
     Row(Modifier.fillMaxSize()) {
@@ -366,7 +379,13 @@ private fun PhoneAppsVirtualStage(
         // The slider tab: the only chrome left, on the edge.
         Box(Modifier.width(28.dp).fillMaxSize(), contentAlignment = Alignment.CenterStart) {
             GsButton(
-                onClick = { railVisible = true; railTick++ },
+                onClick = {
+                    // The edge tab restores both rails.
+                    AutoImmersiveState.exit()
+                    AutoImmersiveState.touch()
+                    railVisible = true
+                    railTick++
+                },
                 tone = GsTone.Tonal,
                 contentPadding = PaddingValues(horizontal = 2.dp, vertical = 10.dp),
                 modifier = Modifier.width(28.dp).height(96.dp),
