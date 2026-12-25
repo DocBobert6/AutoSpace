@@ -44,6 +44,7 @@ class SettingsHygieneTest {
             "car_appearance_mode",
             "car_apps_hidden",
             "car_audio_choice_asked",
+            "car_auto_immersive_delay",
             "car_auto_night_end",
             "car_auto_night_mode",
             "car_auto_night_start",
