@@ -1,13 +1,7 @@
-AutoSpace 0.5.0-beta.24 is the twenty-fourth public beta — a prerelease, on the beta line.
-
-## New features
-- Background media playback: opt a site in under This site and its page audio keeps playing when you leave the browser or switch tabs. The allowlist is managed in Page & display, private tabs never keep playing, and Close browser stops it. A site that checks more than page visibility may still pause.
-- Save what's playing in the media sheet: downloads the largest rendition the page exposed, plus its separate audio file when the video carries none, through the normal downloads stack. DRM-locked and segmented streams with no direct file or manifest cannot be saved, and the sheet says so.
-- Per-site storage manager in Privacy & blocking: clear one site's cookies and data without signing out everywhere. The engine does not report stored sizes, so none are shown.
-- Download quality picker: HLS and DASH downloads list their renditions (resolution and bitrate) under Auto, which stays the default and picks the largest. The choice is remembered on the download.
+AutoSpace 0.5.0-beta.25 is the twenty-fifth public beta — a prerelease, on the beta line.
 
 ## Improvements
-- The media finder now lists extension-less media the network observer saw, with sizes where known, and slice fetches of one rendition collapse into one row.
+- The passenger check is back everywhere it belongs: opening the browser, a video, the mini video card, or something from the offline library while the car is moving asks "Are you driving?" again, with the same warning and the same two answers. It also asks when the car starts moving with the browser or a video already open. Answering Yes closes the browser or drops the video to audio only; answering that you are a passenger lets the picture stay. Nothing is remembered between visits, and stopping does not take a passenger's answer away.
 
 ## Bug fixes
 - Various bug fixes and stability improvements.
