@@ -40,7 +40,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -367,12 +366,11 @@ private fun PhoneAppsVirtualStage(
             }
         }
     }
-    // Keep the screen awake while a phone app is foreground.
-    val stageView = LocalView.current
-    DisposableEffect(stageView) {
-        stageView.keepScreenOn = true
-        onDispose { stageView.keepScreenOn = false }
-    }
+    // No keep-screen-on here (r240, Robert): the virtual
+    // display is ALWAYS_UNLOCKED and powered through the car
+    // surface, so the phone screen itself may turn off while
+    // the phone app keeps running on the car display. Nothing
+    // in this mode holds a wake lock for the phone display.
 
     Row(Modifier.fillMaxSize()) {
       if (!railVisible) {

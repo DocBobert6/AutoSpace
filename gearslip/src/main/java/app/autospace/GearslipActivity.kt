@@ -937,11 +937,27 @@ class GearslipActivity : ComponentActivity(), Projection {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             PhoneMirror.requestStop()
             app.autospace.car.CarKeys.focusSink = null
+            // r240 (Robert): disconnect tears the session down
+            // fully — the phone-apps virtual display and its
+            // shell service go with it, not left running.
+            app.autospace.car.PhoneAppsVirtualClient.shutdown(this)
             screenProjector?.stop()
             screenProjector = null
             surface = null
             CarEnvironment.stop()
             CarEnvironment.realSession = false
+            // Close entirely when the driver is not actively
+            // using the phone UI: a backgrounded AutoSpace must
+            // not linger holding the process (and battery) after
+            // disconnect. Foreground phone use and test mode
+            // are untouched — they are RESUMED here.
+            if (!lifecycle.currentState.isAtLeast(
+                    androidx.lifecycle.Lifecycle.State.RESUMED,
+                )
+            ) {
+                GearslipLog.i("disconnect: closing AutoSpace (not in phone use)")
+                finish()
+            }
         }
     }
 }
