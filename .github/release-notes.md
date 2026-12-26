@@ -1,7 +1,7 @@
-AutoSpace 0.5.0-beta.31 is the thirty-first public beta — a prerelease, on the beta line.
+AutoSpace 0.5.0-beta.32 is the thirty-second public beta — a prerelease, on the beta line.
 
 ## Improvements
-- Phone apps on the car screen: the Back, Apps and Close rail beside the app is sized for its labels, with icons and the app name at the top, and it slides away after a few seconds — a small tab on the left edge brings it back. The phone status bar and navigation dock stay, so going back inside the app keeps working, and the Exit fullscreen button sits in the top corner, clear of the dock. The experiment stays off by default, in Settings under Screen & sharing, and needs Shevery (with Compatibility Stubs on) or Shizuku running and granted on the phone.
+- Auto-immersive fullscreen no longer applies to the main page: the map on Home keeps its side rail and pill, however long the screen sits untouched. Fullscreen is now only for opened app surfaces — the browser, phone apps, the video player and other opened apps — after the idle stretch picked in Settings under Appearance (Off, 5, 8 or 10 seconds; 8 is still the default). Manual fullscreen in the browser, games and video player works as before.
 
 ## Bug fixes
 - Various bug fixes and stability improvements.

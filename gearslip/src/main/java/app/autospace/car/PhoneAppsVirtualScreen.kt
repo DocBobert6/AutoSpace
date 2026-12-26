@@ -344,6 +344,9 @@ private fun PhoneAppsVirtualStage(
         PhoneAppsVirtualClient.onInjectError = { injectStatus = it }
         onDispose { PhoneAppsVirtualClient.onInjectError = null }
     }
+    // r241 scope: this stage exists only inside the Phone apps
+    // surface, which is on the auto-immersive eligibility list;
+    // this rail auto-hide can never run on Home or its map.
     // r240 (Robert): the rail must not sit on the left for good.
     // It hides after about four seconds idle in this mode, and
     // at once when auto-immersive takes the screen (video

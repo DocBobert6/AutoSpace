@@ -76,4 +76,39 @@ class AutoImmersiveTest {
         assertEquals(AutoImmersiveDelay.SEC5, AutoImmersiveDelay.fromStored("SEC5"))
         assertEquals(AutoImmersiveDelay.SEC10, AutoImmersiveDelay.fromStored("SEC10"))
     }
+
+    // r241 (Robert): fullscreen is for apps, phone apps and the
+    // video player — never the map on the main page.
+    @Test
+    fun homeMapNeverEligible() {
+        assertFalse(autoImmersiveSurfaceEligible(CarScreen.Home))
+        // And the trigger cannot fire there however long the idle.
+        assertFalse(fire(eligible = autoImmersiveSurfaceEligible(CarScreen.Home), idleMs = 600_000))
+        assertTrue(autoImmersiveBlocked(autoImmersiveSurfaceEligible(CarScreen.Home), false, false, false, false))
+    }
+
+    @Test
+    fun eligibleAppSurfaces() {
+        assertTrue(autoImmersiveSurfaceEligible(CarScreen.VideoPlayer(listOf("u"), listOf(null), 0)))
+        assertTrue(autoImmersiveSurfaceEligible(CarScreen.Media))
+        assertTrue(autoImmersiveSurfaceEligible(CarScreen.Browse))
+        for (id in listOf("web", "phone", "phoneapps", "dialer", "games", "books")) {
+            assertTrue(id, autoImmersiveSurfaceEligible(CarScreen.App(id)))
+        }
+    }
+
+    @Test
+    fun deniedSurfaces() {
+        assertFalse(autoImmersiveSurfaceEligible(CarScreen.Apps))
+        assertFalse(autoImmersiveSurfaceEligible(CarScreen.Dashboard))
+        assertFalse(autoImmersiveSurfaceEligible(CarScreen.Weather))
+        assertFalse(autoImmersiveSurfaceEligible(CarScreen.VehicleData))
+        assertFalse(autoImmersiveSurfaceEligible(CarScreen.Settings))
+        assertFalse(autoImmersiveSurfaceEligible(CarScreen.Messages("com.example")))
+        assertFalse(autoImmersiveSurfaceEligible(CarScreen.Notifications()))
+        // Settings opened as an app, and any unknown app id, deny by default.
+        assertFalse(autoImmersiveSurfaceEligible(CarScreen.App("settings")))
+        assertFalse(autoImmersiveSurfaceEligible(CarScreen.App("unknown-app")))
+        assertFalse(autoImmersiveSurfaceEligible(CarScreen.App("")))
+    }
 }

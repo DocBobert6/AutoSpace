@@ -16,6 +16,12 @@ object Changelog {
 
     val releases = listOf(
         Release(
+            200, "0.5.0-beta.32",
+            listOf(
+                "Auto-immersive fullscreen no longer applies to the main page: the map on Home keeps its side rail and pill, however long the screen sits untouched. Fullscreen is now only for opened app surfaces — the browser, phone apps, the video player and other opened apps — after the idle stretch picked in Settings under Appearance. The setting itself is unchanged, and manual fullscreen in the browser, games and video player works as before.",
+            ),
+        ),
+        Release(
             199, "0.5.0-beta.31",
             listOf(
                 "Phone apps on the car screen: YouTube opened on the car display in testing, and this build fixes how it looked. The Back, Apps and Close buttons beside the app are wide enough for their labels now, with the app name at the top of that rail, and the rail slides away after a few seconds — a small tab on the left edge brings it back. The phone status bar and navigation dock stay, so going back inside the app keeps working, and the Exit fullscreen button moved to the top corner, clear of the dock. The experiment stays off by default, in Settings under Screen & sharing.",

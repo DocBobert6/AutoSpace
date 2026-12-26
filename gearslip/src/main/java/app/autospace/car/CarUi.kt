@@ -500,8 +500,12 @@ fun CarUi(previewTheme: PreviewThemeOverride? = null) {
                 // lives in gameImmersiveHidesChrome (pinned by
                 // GameImmersiveTest); this line applies it.
                 val gameImmersiveHide = gameImmersiveHidesChrome(screen is CarScreen.App && screen.id == "games", gameImmersive)
-                // r235 auto-immersive: any open surface except
-                // Settings earns fullscreen after the idle stretch.
+                // r235 auto-immersive, r241 scope: only an eligible
+                // opened app surface (browser, phone apps, video
+                // player, other opened apps — the explicit list in
+                // autoImmersiveSurfaceEligible) earns fullscreen
+                // after the idle stretch. Home and its map never
+                // do: the rail stays on the main page.
                 // Blockers: keyboard, Settings/dialogs/sheets,
                 // a guidance maneuver card, an unanswered gate.
                 val autoDelay by CarSettings.autoImmersiveDelay.collectAsState()
@@ -516,7 +520,7 @@ fun CarUi(previewTheme: PreviewThemeOverride? = null) {
                 val routing = (navTemplate as? NavigationTemplate)?.navigationInfo as? RoutingInfo
                 val maneuverNeeded = routing != null && (routing.isLoading || routing.currentStep != null)
                 val gateUnanswered = browserGate || playerGate || miniGate || phoneAppsGate
-                val surfaceEligible = screen != CarScreen.Settings && safetyWarningSeen
+                val surfaceEligible = autoImmersiveSurfaceEligible(screen) && safetyWarningSeen
                 val settingsOrDialogOpen = screen == CarScreen.Settings || !safetyWarningSeen ||
                     navigator.appMenu != null || navigator.iconPickerFor != null ||
                     BrightnessSheetVisibility.state.value || QuickTilesVisibility.state.value ||

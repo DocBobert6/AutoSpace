@@ -28,14 +28,20 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * r235: auto-immersive fullscreen. Any open app or surface expands
- * to fill the display after an idle stretch (default 8 seconds;
+ * r235: auto-immersive fullscreen, scoped by r241 (Robert:
+ * fullscreen is for apps, phone apps and the video player, not
+ * the map on the main page). An eligible opened app surface —
+ * see [autoImmersiveSurfaceEligible] for the explicit list —
+ * expands to fill the display after an idle stretch (default 8 seconds;
  * Off / 5 / 8 / 10 in Settings, under Appearance): the rail, the
  * Meridian pill and the content inset fade away, an Exit fullscreen
  * pill stays reachable, head-unit BACK restores the chrome, and any
  * touch restores it too and restarts the idle count.
  *
- * It never fires, and an active immersive exits at once, while:
+ * Home and its map, the Apps launcher, Dashboard, Weather,
+ * Vehicle data, Settings, Messages and Notifications are never
+ * eligible: the rail and pill stay on the main page. It also
+ * never fires, and an active immersive exits at once, while:
  * the car keyboard is up, Settings or any dialog or sheet is open,
  * navigation guidance has a maneuver card to show, or a passenger
  * gate is unanswered. The gate always outranks immersive: the
@@ -57,6 +63,34 @@ enum class AutoImmersiveDelay(val seconds: Int, val label: String) {
         fun fromStored(stored: String?): AutoImmersiveDelay =
             entries.firstOrNull { it.name == stored } ?: SEC8
     }
+}
+
+/**
+ * r241: the explicit surface eligibility list, default deny.
+ * Eligible: the video player, the media app, a templated app
+ * (Browse), and the opened built-in apps Browser, Screen
+ * sharing, Phone apps, Phone, Games and Bookshelf. Denied:
+ * Home (the map main page), Apps, Dashboard, Weather, Vehicle
+ * data, Settings (screen and app id alike), Messages,
+ * Notifications, and any unknown app id. The exhaustive `when`
+ * over the sealed [CarScreen] means a future screen cannot
+ * become eligible by accident — it must be decided here.
+ * Manual immersive (browser, games, player controls) is a
+ * separate state and is untouched by this list.
+ */
+fun autoImmersiveSurfaceEligible(screen: CarScreen): Boolean = when (screen) {
+    is CarScreen.VideoPlayer -> true
+    CarScreen.Media -> true
+    CarScreen.Browse -> true
+    is CarScreen.App -> screen.id in setOf("web", "phone", "phoneapps", "dialer", "games", "books")
+    CarScreen.Home -> false
+    CarScreen.Apps -> false
+    CarScreen.Dashboard -> false
+    CarScreen.Weather -> false
+    CarScreen.VehicleData -> false
+    CarScreen.Settings -> false
+    is CarScreen.Messages -> false
+    is CarScreen.Notifications -> false
 }
 
 /**
