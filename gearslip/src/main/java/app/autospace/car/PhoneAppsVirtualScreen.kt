@@ -471,11 +471,11 @@ private fun PhoneAppOptions(
                 style = MaterialTheme.typography.bodyLarge,
                 modifier = Modifier.weight(1f),
             )
-            GsSwitch(prefs.startImmersive) { on ->
+            GsSwitch(prefs.startImmersive, onCheckedChange = { on ->
                 PhoneAppsUxStore.setPrefs(
                     context, app.packageName, prefs.copy(startImmersive = on),
                 )
-            }
+            })
         }
     }
 }
@@ -699,6 +699,7 @@ private fun PhoneAppsVirtualStage(
     }
 }
 
+@Composable
 private fun PhoneAppsRailButton(
     label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
