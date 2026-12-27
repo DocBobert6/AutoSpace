@@ -273,6 +273,19 @@ class PhoneAppsVirtualService : Binder {
         if (displayId < 0) return fail("There is no virtual display yet.")
         val name = ComponentName.unflattenFromString(component)
             ?: return fail("That app has no launchable screen.")
+        // r243, defence in depth: the app process refuses the
+        // default home launcher before creating the display, and
+        // the shell refuses it again here, so no caller (picker,
+        // shortcut, voice) can force the home task onto this
+        // display and crash the launcher. See phoneAppHomeRefusal.
+        val homeLabel = runCatching {
+            shell.packageManager
+                .getApplicationLabel(
+                    shell.packageManager.getApplicationInfo(name.packageName, 0),
+                ).toString()
+        }.getOrDefault(name.packageName)
+        phoneAppHomeRefusal(homeLabel, defaultHomePackage(shell) == name.packageName)
+            ?.let { return fail(it) }
         val intent = Intent(Intent.ACTION_MAIN)
             .addCategory(Intent.CATEGORY_LAUNCHER)
             .setComponent(name)

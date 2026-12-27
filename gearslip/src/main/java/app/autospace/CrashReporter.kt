@@ -172,6 +172,19 @@ object CrashReporter {
     private fun checkUncleanShutdownAsync(app: Context, started: String?, prevLog: File?) {
         if (started == null) return
         val tail = prevLog?.let { readTail(it) } ?: listOf("(previous session log not found)")
+        // r243: installing an update kills the old process and
+        // replaces it, marker and all — that is not an unexpected
+        // shutdown. Robert's beta.33 report was exactly this: the
+        // beta.32 run downloaded beta.33, the installer replaced
+        // the process, and the first beta.33 start filed a shutdown
+        // report for a run that ended by updating.
+        if (isUpdateRestart(started, appVersion(app), tail)) {
+            GearslipLog.i(
+                "crash reports: previous run ended by installing an update, " +
+                    "no shutdown report",
+            )
+            return
+        }
         writeReport(
             app,
             kind = "Unexpected shutdown (unconfirmed)",
@@ -185,6 +198,34 @@ object CrashReporter {
             tail = tail,
         )
         GearslipLog.i("crash reports: previous run ended uncleanly, unexpected-shutdown report written")
+    }
+
+    /** The version recorded in a run marker, or null when it carries none. */
+    internal fun markerVersion(marker: String?): String? =
+        marker?.let { Regex("version=(.+?) epoch=").find(it)?.groupValues?.get(1)?.trim() }
+            ?.takeIf { it.isNotEmpty() }
+
+    /**
+     * r243: true when the previous run ended because an update was
+     * installed over it. Both halves are required: the marker's
+     * version differs from this run's (the package was replaced
+     * while the marker stood), AND the previous session's log shows
+     * this exact version was downloaded by the updater (the
+     * "update: downloaded <version>" line UpdateChecker writes).
+     * A version change with no download line — a native crash
+     * followed by a manual install, say — still files its report,
+     * and a same-version unclean exit always does. Internal so the
+     * unit tests can pin Robert's beta.32-to-beta.33 shape.
+     */
+    internal fun isUpdateRestart(
+        marker: String?,
+        currentVersion: String,
+        prevLogTail: List<String>,
+    ): Boolean {
+        val previous = markerVersion(marker) ?: return false
+        if (previous == currentVersion) return false
+        val currentName = currentVersion.substringBefore(" (")
+        return prevLogTail.any { it.contains("update: downloaded $currentName") }
     }
 
     /** The newest session log file in external files (gearslip-<timestamp>.log). */

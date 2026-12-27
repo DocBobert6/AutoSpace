@@ -1,6 +1,7 @@
 package app.autospace.car
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -200,5 +201,18 @@ class PhoneAppsVirtualTest {
         // Already stage-named by the shell half: never wrapped twice.
         val named = phoneAppsStageError(PhoneAppsStage.CREATE, "refused")
         assertEquals(named, phoneAppsStageError(PhoneAppsStage.CREATE, named))
+    }
+
+    @Test
+    fun `default home launcher is refused with a labelled message`() {
+        // r243 (Robert, beta.33): Otto Launcher is the default HOME
+        // and crashed when forced onto the car display. The refusal
+        // names the app and the reason; every other app launches.
+        val refusal = phoneAppHomeRefusal("Otto Launcher", isDefaultHome = true)
+        assertTrue(refusal!!.startsWith("Otto Launcher is your home launcher"))
+        assertTrue(refusal.contains("cannot open as a phone app here"))
+        assertTrue(refusal.contains("crashes the launcher"))
+        assertNull(phoneAppHomeRefusal("Twitch", isDefaultHome = false))
+        assertNull(phoneAppHomeRefusal("Some Other Launcher", isDefaultHome = false))
     }
 }

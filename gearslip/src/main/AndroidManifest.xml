@@ -120,6 +120,13 @@
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />
     </intent>
+    <!-- r243: resolve the default HOME launcher so Phone apps can refuse
+         it with a labelled message instead of forcing its home task onto
+         the car display and crashing it. Visibility only. -->
+    <intent>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.HOME" />
+    </intent>
     <!-- r183: open-in-app handler checks — without a VIEW query,
          package visibility returns nothing for implicit VIEW
          intents, so the "Open in app" rows could never appear.

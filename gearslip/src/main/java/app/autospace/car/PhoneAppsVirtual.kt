@@ -2,6 +2,7 @@ package app.autospace.car
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.IBinder
@@ -102,6 +103,52 @@ fun phoneAppsStageError(stage: PhoneAppsStage, detail: String?): String {
             "Could not send input to the car display (inject): $clean"
     }
 }
+
+/**
+ * r243: the default home launcher cannot open as a phone app.
+ * Its activity is already the home task root on the phone, and
+ * Android runs it as the home screen (idle screen and dock) for
+ * a trusted display with system decorations. Forcing that same
+ * single-task home activity onto the car display with an
+ * explicit NEW_TASK launch asks the system to move or duplicate
+ * the home task on a landscape display the portrait-locked
+ * launcher never asked for, and the launcher dies (Robert,
+ * beta.33: "Crashes trying to open Otto Launcher", his default
+ * HOME; no AutoSpace Java trace was filed, which fits the crash
+ * being the launcher's or the system's, not AutoSpace's). The
+ * honest answer is a labelled refusal before any display is
+ * created, never a forced launch. A launcher that is not the
+ * default home is an ordinary app here and launches normally.
+ * Pure, so the decision is pinned by test.
+ */
+fun phoneAppHomeRefusal(label: String, isDefaultHome: Boolean): String? =
+    if (!isDefaultHome) {
+        null
+    } else {
+        "$label is your home launcher, so it cannot open as a phone app here. " +
+            "Android already runs it as the home screen for this display, and " +
+            "forcing a second copy onto the car display crashes the launcher. " +
+            "Pick another app; your home screen stays where it is."
+    }
+
+/**
+ * The package of the default HOME activity, or null when none is
+ * set (the resolver stub answers "android" then) or the query
+ * itself refuses. Guarded with runCatching, which catches
+ * Throwable, so a package-manager failure reads as "not the home
+ * launcher" and the launch legs keep their own stage errors.
+ * Needs the MAIN/HOME queries entry in the manifest for package
+ * visibility in the app process; the shell process sees all.
+ */
+fun defaultHomePackage(context: Context): String? = runCatching {
+    val intent = Intent(Intent.ACTION_MAIN)
+        .addCategory(Intent.CATEGORY_HOME)
+        .addCategory(Intent.CATEGORY_DEFAULT)
+    context.packageManager
+        .resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        ?.activityInfo?.packageName
+        ?.takeIf { it != "android" }
+}.getOrNull()
 
 /**
  * Which privilege provider the phone has (r237). SHEVERY and

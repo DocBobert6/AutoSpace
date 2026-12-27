@@ -16,6 +16,12 @@ object Changelog {
 
     val releases = listOf(
         Release(
+            202, "0.5.0-beta.34",
+            listOf(
+                "Picking your home launcher in Phone apps no longer crashes it. AutoSpace now says plainly that the launcher already runs as the home screen for that display and cannot also open as an app there, and leaves your home screen where it is. Installing an update also no longer leaves a false unexpected-shutdown report behind.",
+            ),
+        ),
+        Release(
             201, "0.5.0-beta.33",
             listOf(
                 "Phone apps got easier to live with. Touching the app no longer brings the car buttons back over it: swipe from the left edge, tap the faint edge mark, or use BACK or the knob, and the buttons and Exit fullscreen appear together, then fade after a few seconds. Pin a phone app from its long-press options and it sits in Apps and on the rail with its own icon and a Phone badge, opening straight into Phone apps; if Shevery is stopped or not granted, the screen says so plainly instead of failing silently. Recent phone apps sit at the top of the picker for one-tap relaunch, steering-wheel media keys go to the running phone app, and saying open Twitch (or any phone app with no car version) opens it here, while a car app still wins when there is one. The navigation card now rides over a phone app while a route is running. Each app remembers its display density and whether it starts fullscreen, and the first time the mode is enabled a short card explains Shevery, black DRM apps, and the keyboard limit. The experiment stays off by default, in Settings under Screen & sharing.",

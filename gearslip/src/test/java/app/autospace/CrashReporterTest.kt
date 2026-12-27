@@ -3,6 +3,8 @@ package app.autospace
 import java.io.File
 import java.nio.charset.StandardCharsets
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -83,5 +85,44 @@ class CrashReporterTest {
         val suffix = "b".repeat(8190)
         val file = writeText("i.log", prefix + "é" + suffix + "\n")
         assertEquals(listOf(prefix + "é" + suffix), CrashReporter.readTail(file))
+    }
+
+    @Test
+    fun updateInstallExitIsNotAnUnexpectedShutdown() {
+        // r243, Robert's beta.33 report shape: the beta.32 run
+        // downloaded beta.33 and the installer replaced the process,
+        // marker standing. That must not file a shutdown report.
+        val marker = "started=2026-12-27 14:15:41 version=0.5.0-beta.32 (200) epoch=1"
+        val tail = listOf(
+            "14:16:13 update: downloaded 0.5.0-beta.33",
+        )
+        assertEquals("0.5.0-beta.32 (200)", CrashReporter.markerVersion(marker))
+        assertTrue(CrashReporter.isUpdateRestart(marker, "0.5.0-beta.33 (201)", tail))
+    }
+
+    @Test
+    fun sameVersionUncleanExitStillReports() {
+        val marker = "started=2026-12-27 14:15:41 version=0.5.0-beta.33 (201) epoch=1"
+        val tail = listOf("update: downloaded 0.5.0-beta.33")
+        assertFalse(CrashReporter.isUpdateRestart(marker, "0.5.0-beta.33 (201)", tail))
+    }
+
+    @Test
+    fun versionChangeWithoutDownloadLineStillReports() {
+        // A crash followed by a manual install keeps its report:
+        // both halves are required.
+        val marker = "started=2026-12-27 14:15:41 version=0.5.0-beta.32 (200) epoch=1"
+        assertFalse(
+            CrashReporter.isUpdateRestart(marker, "0.5.0-beta.33 (201)", listOf("native generate begin")),
+        )
+        assertFalse(
+            CrashReporter.isUpdateRestart(
+                marker,
+                "0.5.0-beta.33 (201)",
+                listOf("update: downloaded 0.5.0-beta.32"),
+            ),
+        )
+        assertFalse(CrashReporter.isUpdateRestart(null, "0.5.0-beta.33 (201)", emptyList()))
+        assertFalse(CrashReporter.isUpdateRestart("(unreadable marker)", "0.5.0-beta.33 (201)", emptyList()))
     }
 }

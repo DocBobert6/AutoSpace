@@ -62,6 +62,7 @@ import app.autospace.car.theme.GsTone
 import app.autospace.car.theme.gsButtonShape
 import app.autospace.mirror.PhoneApp
 import app.autospace.mirror.PhoneApps
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -560,6 +561,45 @@ private fun PhoneAppsVirtualStage(
                             val width = holder.surfaceFrame.width().takeIf { it > 0 } ?: frame.width
                             val height = holder.surfaceFrame.height().takeIf { it > 0 } ?: frame.height
                             scope.launch {
+                              // r243: the whole start is guarded. This
+                              // coroutine used to let any Throwable from
+                              // resolving or launching the app escape
+                              // scope.launch and crash AutoSpace; now
+                              // every leg reads as a stage-named error
+                              // and the picker comes back. Cancellation
+                              // still cancels.
+                              try {
+                                // r243: refuse the default home
+                                // launcher before binding or creating
+                                // any display (see phoneAppHomeRefusal).
+                                val refusal = withContext(Dispatchers.IO) {
+                                    phoneAppHomeRefusal(
+                                        app.label,
+                                        defaultHomePackage(context.applicationContext) ==
+                                            app.packageName,
+                                    )
+                                }
+                                if (refusal != null) {
+                                    onStatus(refusal)
+                                    onApps()
+                                    return@launch
+                                }
+                                // Resolve the launch component before
+                                // creating the display, guarded: a
+                                // HOME-only or vanished package reads
+                                // as "no launchable screen", not a crash.
+                                val component = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        context.packageManager
+                                            .getLaunchIntentForPackage(app.packageName)
+                                            ?.component?.flattenToString()
+                                    }.getOrNull()
+                                }
+                                if (component == null) {
+                                    onStatus("${app.label} has no launchable screen.")
+                                    onApps()
+                                    return@launch
+                                }
                                 val bindError = withContext(Dispatchers.IO) {
                                     var result: String? = "Binding…"
                                     val latch = java.util.concurrent.CountDownLatch(1)
@@ -578,25 +618,30 @@ private fun PhoneAppsVirtualStage(
                                 val error = withContext(Dispatchers.IO) {
                                     PhoneAppsVirtualClient.createDisplay(
                                         width, height, densityDpi, holder.surface,
-                                    ) ?: run {
-                                        val launch = context.packageManager
-                                            .getLaunchIntentForPackage(app.packageName)
-                                        val component = launch?.component?.flattenToString()
-                                        if (component == null) {
-                                            "${app.label} has no launchable screen."
-                                        } else {
-                                            PhoneAppsVirtualClient.launch(component)
-                                        }
-                                    }
+                                    ) ?: PhoneAppsVirtualClient.launch(component)
                                 }
                                 if (error != null) {
                                     onStatus(error)
                                     PhoneAppsVirtualClient.releaseDisplay()
                                     onApps()
                                 } else {
-                                    PhoneAppsUxStore.recordLaunch(context, app.packageName)
+                                    runCatching {
+                                        PhoneAppsUxStore.recordLaunch(context, app.packageName)
+                                    }
                                     onStatus(null)
                                 }
+                              } catch (t: CancellationException) {
+                                throw t
+                              } catch (t: Throwable) {
+                                onStatus(
+                                    phoneAppsStageError(
+                                        PhoneAppsStage.LAUNCH,
+                                        "${t.javaClass.simpleName}: ${t.message}",
+                                    ),
+                                )
+                                runCatching { PhoneAppsVirtualClient.releaseDisplay() }
+                                onApps()
+                              }
                             }
                         }
 
