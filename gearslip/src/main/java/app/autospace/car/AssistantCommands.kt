@@ -1436,8 +1436,23 @@ object AssistantCommands {
         if (name.isBlank()) return null
         val wanted = APP_NICKNAMES[name] ?: name
 
+        val entries = allEntries(context).filter { it.phonePackage == null }
+        // r242: a phone app with no car version opens through
+        // Phone apps mode ("open Twitch"); a car app wins on an
+        // exact car match. Off mode keeps the old answer.
+        if (CarSettings.phoneAppsVirtual.value) {
+            val phoneApps = app.autospace.mirror.PhoneApps.cached()
+                ?: withContext(Dispatchers.IO) { app.autospace.mirror.PhoneApps.installed(context) }
+            val phoneLabel = voicePhoneAppMatch(entries.map { it.label }, phoneApps.map { it.label }, wanted)
+            val phoneApp = phoneApps.firstOrNull { it.label == phoneLabel }
+            if (phoneApp != null) {
+                PhoneAppsLaunchRequest.request(phoneApp.packageName)
+                navigator.open("phoneapps")
+                return "Opening ${phoneApp.label} on the car screen."
+            }
+        }
         // Gearslip's own apps come first in the list, so "phone" opens its dialer, not the phone's.
-        val match = bestMatch(allEntries(context), wanted) { it.label }
+        val match = bestMatch(entries, wanted) { it.label }
             ?: return "I couldn't find an app called $name."
 
         launchEntry(match, navigator, frame)

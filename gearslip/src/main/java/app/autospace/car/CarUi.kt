@@ -238,7 +238,12 @@ fun CarUi(previewTheme: PreviewThemeOverride? = null) {
         }
     }
     // The knob counts as a touch: the map's buttons can't be found while they're faded out.
-    LaunchedEffect(controlsWake) { CarKeys.focusMoves.collect { controlsWake.touch(); AutoImmersiveState.touch() } }
+    LaunchedEffect(controlsWake) { CarKeys.focusMoves.collect {
+        controlsWake.touch()
+        // r242: the knob summons chrome over a phone app; elsewhere it is a touch.
+        if (PhoneAppsRunningState.running.value) AutoImmersiveState.summonChrome()
+        else AutoImmersiveState.touch()
+    } }
     // Auto night re-evaluates once a minute (sunrise/sunset and schedule
     // windows only change with the clock; no fresh location fix is taken).
     LaunchedEffect(Unit) {
@@ -374,6 +379,14 @@ fun CarUi(previewTheme: PreviewThemeOverride? = null) {
                     // gate's own BACK (browser Yes, player leave)
                     // runs instead, exactly as before.
                     AutoImmersiveState.immersive.value &&
+                        PhoneAppsRunningState.running.value &&
+                        !AutoImmersiveState.chromeSummoned.value &&
+                        !AutoImmersiveState.browserGateOpen.value &&
+                        !AutoImmersiveState.playerGateOpen.value &&
+                        !AutoImmersiveState.phoneAppsGateOpen.value &&
+                        !MiniVideoState.gateOpen.value -> AutoImmersiveState.summonChrome()
+                    AutoImmersiveState.immersive.value &&
+                        !PhoneAppsRunningState.running.value &&
                         !AutoImmersiveState.browserGateOpen.value &&
                         !AutoImmersiveState.playerGateOpen.value &&
                         !AutoImmersiveState.phoneAppsGateOpen.value &&
@@ -451,7 +464,14 @@ fun CarUi(previewTheme: PreviewThemeOverride? = null) {
                             while (true) {
                                 awaitPointerEvent(PointerEventPass.Initial)
                                 controlsWake.touch()
-                                AutoImmersiveState.touch()
+                                // r242: touching a running phone app never
+                                // resurrects hidden chrome; only the edge
+                                // swipe/tab, BACK or the knob summon it.
+                                if (PhoneAppsRunningState.running.value) {
+                                    AutoImmersiveState.contentTouch()
+                                } else {
+                                    AutoImmersiveState.touch()
+                                }
                             }
                         }
                     },
@@ -518,7 +538,14 @@ fun CarUi(previewTheme: PreviewThemeOverride? = null) {
                 val whatsNewOpen by CarSettings.whatsNewOpen.collectAsState()
                 val navTemplate by CarServices.nav.template.collectAsState()
                 val routing = (navTemplate as? NavigationTemplate)?.navigationInfo as? RoutingInfo
-                val maneuverNeeded = routing != null && (routing.isLoading || routing.currentStep != null)
+                val phoneAppsRunning by PhoneAppsRunningState.running.collectAsState()
+                val chromeSummoned by AutoImmersiveState.chromeSummoned.collectAsState()
+                // r242: over a phone app the maneuver card rides on
+                // top instead of blocking immersive (see the stage).
+                val maneuverNeeded = maneuverBlocksImmersive(
+                    routing != null && (routing.isLoading || routing.currentStep != null),
+                    phoneAppsRunning,
+                )
                 val gateUnanswered = browserGate || playerGate || miniGate || phoneAppsGate
                 val surfaceEligible = autoImmersiveSurfaceEligible(screen) && safetyWarningSeen
                 val settingsOrDialogOpen = screen == CarScreen.Settings || !safetyWarningSeen ||
@@ -532,7 +559,7 @@ fun CarUi(previewTheme: PreviewThemeOverride? = null) {
                 // Leaving a surface clears immersive; a surface
                 // never starts immersive, only earns it idle.
                 LaunchedEffect(screen) { AutoImmersiveState.touch() }
-                val autoImmersiveHide = autoImmersive && surfaceEligible && !gateUnanswered
+                val autoImmersiveHide = autoImmersive && surfaceEligible && !gateUnanswered && !(phoneAppsRunning && chromeSummoned)
                 val barVisible = !keyboardVisible && !playerImmersiveHide && !browserImmersiveHide && !gameImmersiveHide && !mirrorActive && !autoImmersiveHide
                 // r87: the steering-side rail no longer yields — it owns
                 // a reserved strip at the frame edge (see
@@ -691,7 +718,9 @@ fun CarUi(previewTheme: PreviewThemeOverride? = null) {
                 }
                 if (BrightnessSheetVisibility.state.value) BrightnessSheet(contentPadding = sideBarContentPadding)
                 if (QuickTilesVisibility.state.value) QuickTilesSheet(contentPadding = sideBarContentPadding, onOpenSettings = { QuickTilesVisibility.close(); navigator.settings() })
-                if (autoImmersiveHide) AutoImmersiveExitPill { AutoImmersiveState.touch() }
+                if (exitPillVisible(autoImmersive && surfaceEligible && !gateUnanswered, chromeSummoned, phoneAppsRunning)) {
+                    AutoImmersiveExitPill { AutoImmersiveState.touch() }
+                }
                 }
             }
           }
@@ -1592,8 +1621,17 @@ private fun NavAppIcon(
             circleRes?.let { BitmapFactory.decodeResource(context.resources, it)?.asImageBitmap() }
         }
         val icon = entry.icon ?: circle
-        if (icon != null) Image(icon, entry.label, Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)))
-        else entry.builtIn?.let { Icon(it.glyph, entry.label, Modifier.size(30.dp)) }
+        Box {
+            if (icon != null) Image(icon, entry.label, Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)))
+            else entry.builtIn?.let { Icon(it.glyph, entry.label, Modifier.size(30.dp)) }
+            // r242: a phone-app shortcut wears a dot badge on the rail.
+            if (entry.phonePackage != null) {
+                Box(
+                    Modifier.align(Alignment.BottomEnd).size(10.dp).clip(CircleShape)
+                        .background(scheme.primary),
+                )
+            }
+        }
         // Only running apps get the line along the bottom edge, the usual taskbar mark for it.
         if (open) {
             Box(

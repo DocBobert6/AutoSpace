@@ -77,6 +77,8 @@ private class Tile(
     val glyph: ImageVector? = null,
     /** Known not to work; drawn with a red X instead of being left off the launcher. */
     val broken: Boolean = false,
+    /** r242: "Phone" badge on a phone-app shortcut tile. */
+    val badge: String? = null,
     val onLongClick: (() -> Unit)? = null,
     val onClick: () -> Unit,
 )
@@ -89,15 +91,25 @@ internal class Entry(
     val media: MediaApp? = null,
     val builtIn: BuiltInApp? = null,
     val messaging: MessagingApp? = null,
+    /** r242: a pinned phone-app shortcut; opens through Phone apps mode. */
+    val phonePackage: String? = null,
 ) {
     /** What a pin or a nav-bar shortcut remembers this entry as; null for nothing pinnable. */
     val componentId: String?
         get() = builtIn?.let { BUILT_IN_PREFIX + it.id }
+            ?: phonePackage?.let { PHONE_APP_PREFIX + it }
             ?: messaging?.let { MESSAGING_PREFIX + it.packageName }
             ?: (template?.component ?: media?.component)?.flattenToString()
 
     val packageName: String?
-        get() = template?.component?.packageName ?: media?.component?.packageName ?: messaging?.packageName
+        get() = phonePackage ?: template?.component?.packageName
+            ?: media?.component?.packageName ?: messaging?.packageName
+}
+
+/** A pinned phone-app shortcut as a launcher entry, real icon when the scan has it. */
+internal fun phoneShortcutEntry(packageName: String): Entry {
+    val known = app.autospace.mirror.PhoneApps.cached()?.firstOrNull { it.packageName == packageName }
+    return Entry(known?.label ?: packageName, known?.icon, phonePackage = packageName)
 }
 
 /** A messaging app has no component of its own to open, so its pin carries the package instead. */
@@ -178,11 +190,25 @@ internal fun rememberAllEntries(): List<Entry> {
     val context = LocalContext.current
     val installed by LauncherCache.state.collectAsState()
     val phoneAppsVirtual by CarSettings.phoneAppsVirtual.collectAsState()
+    val pinnedIds by CarSettings.pinnedApps.collectAsState()
     LaunchedEffect(context) {
         if (LauncherCache.entries == null) withContext(Dispatchers.IO) { LauncherCache.load(context) }
+        // r242: shortcut labels and icons come from the phone scan.
+        if (phoneAppsVirtual && app.autospace.mirror.PhoneApps.cached() == null) {
+            withContext(Dispatchers.IO) { app.autospace.mirror.PhoneApps.warm(context) }
+        }
     }
-    return remember(installed, phoneAppsVirtual) {
-        BuiltInApps.entries + installed.orEmpty()
+    return remember(installed, phoneAppsVirtual, pinnedIds) {
+        // r242: pinned phone-app shortcuts join the regular app
+        // list (and so the pinned row and the rail) only while
+        // Phone apps mode is on.
+        val shortcuts = if (phoneAppsVirtual) {
+            pinnedIds.filter { it.startsWith(PHONE_APP_PREFIX) }
+                .map { phoneShortcutEntry(it.removePrefix(PHONE_APP_PREFIX)) }
+        } else {
+            emptyList()
+        }
+        BuiltInApps.entries + installed.orEmpty() + shortcuts
     }
 }
 
@@ -232,7 +258,10 @@ internal fun launcherOrder(all: List<Entry>, custom: List<String>, hidden: Set<S
 
 /** An app by the id a pin or the running list knows it by, built-in or installed. */
 internal fun findEntry(id: String): Entry? =
-    BuiltInApps.entries.find { it.componentId == id } ?: LauncherCache.entries?.find { it.componentId == id }
+    BuiltInApps.entries.find { it.componentId == id }
+        ?: LauncherCache.entries?.find { it.componentId == id }
+        ?: id.takeIf { it.startsWith(PHONE_APP_PREFIX) }
+            ?.let { phoneShortcutEntry(it.removePrefix(PHONE_APP_PREFIX)) }
 
 /** Rescans the car and media apps now, replacing the cached list; the launcher keeps showing the old one meanwhile. */
 fun warmLauncherApps(context: Context) { LauncherCache.load(context, force = true) }
@@ -243,6 +272,14 @@ fun warmLauncherApps(context: Context) { LauncherCache.load(context, force = tru
  * kind of app.
  */
 internal fun launchEntry(entry: Entry, navigator: CarNavigator, frame: CarEnvironment.Frame) {
+    // r242: a phone-app shortcut goes straight into Phone apps
+    // mode with that app; the screen shows guidance instead
+    // when Shevery or Shizuku is stopped or not granted.
+    entry.phonePackage?.let {
+        PhoneAppsLaunchRequest.request(it)
+        navigator.open("phoneapps")
+        return
+    }
     entry.builtIn?.let { it.open(navigator); return }
     entry.template?.let {
         if (it.isNavigation) {
@@ -307,7 +344,7 @@ fun CarLauncher() {
     fun tileOf(entry: Entry): Tile {
         // Only apps that don't work get a mark. The X rates an app's own car screens; a messenger
         // shown on Gearslip's own Messages screen has none, so it never gets one.
-        val pkg = entry.packageName?.takeIf { entry.messaging == null }
+        val pkg = entry.packageName?.takeIf { entry.messaging == null && entry.phonePackage == null }
         val id = entry.componentId
         // r116: a built-in with a circle bitmap draws the bitmap, not its glyph — TileIcon
         // prefers the bitmap, so the Web tile shows the Mariner circle and the magnifier
@@ -317,6 +354,7 @@ fun CarLauncher() {
         return Tile(
             entry.label, icon, entry.builtIn?.glyph,
             broken = pkg != null && (KnownApps.isBroken(context, pkg) || (entry.template != null && KnownApps.screenBroken(pkg))),
+            badge = if (entry.phonePackage != null) "Phone" else null,
             onLongClick = id?.let { { navigator.showAppMenu(it) } },
         ) { openApp(entry, id?.let { running[it] }, navigator, frame) }
     }
@@ -519,7 +557,26 @@ private fun PinnedTile(tile: Tile, iconFrac: Float = 1f, tileFrac: Float = 1f) {
                 }
             }
             TileLabel(tile, maxLines = 1)
+            tile.badge?.let { PhoneBadge(it) }
         }
+    }
+}
+
+/** r242: the small "Phone" badge on a phone-app shortcut tile. */
+@Composable
+private fun PhoneBadge(text: String) {
+    Box(
+        Modifier.background(
+            MaterialTheme.colorScheme.primaryContainer,
+            androidx.compose.foundation.shape.RoundedCornerShape(50),
+        ).padding(horizontal = 8.dp, vertical = 2.dp),
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            maxLines = 1,
+        )
     }
 }
 
@@ -608,6 +665,7 @@ private fun AppTile(
                 // One line, left-aligned, fills the pill — a long label
                 // ellipsises, never wraps mid-word or crowds the icon.
                 TileLabel(tile, maxLines = 1, modifier = Modifier.weight(1f), textAlign = TextAlign.Start)
+                tile.badge?.let { PhoneBadge(it) }
             }
         }
     }

@@ -16,6 +16,12 @@ object Changelog {
 
     val releases = listOf(
         Release(
+            201, "0.5.0-beta.33",
+            listOf(
+                "Phone apps got easier to live with. Touching the app no longer brings the car buttons back over it: swipe from the left edge, tap the faint edge mark, or use BACK or the knob, and the buttons and Exit fullscreen appear together, then fade after a few seconds. Pin a phone app from its long-press options and it sits in Apps and on the rail with its own icon and a Phone badge, opening straight into Phone apps; if Shevery is stopped or not granted, the screen says so plainly instead of failing silently. Recent phone apps sit at the top of the picker for one-tap relaunch, steering-wheel media keys go to the running phone app, and saying open Twitch (or any phone app with no car version) opens it here, while a car app still wins when there is one. The navigation card now rides over a phone app while a route is running. Each app remembers its display density and whether it starts fullscreen, and the first time the mode is enabled a short card explains Shevery, black DRM apps, and the keyboard limit. The experiment stays off by default, in Settings under Screen & sharing.",
+            ),
+        ),
+        Release(
             200, "0.5.0-beta.32",
             listOf(
                 "Auto-immersive fullscreen no longer applies to the main page: the map on Home keeps its side rail and pill, however long the screen sits untouched. Fullscreen is now only for opened app surfaces — the browser, phone apps, the video player and other opened apps — after the idle stretch picked in Settings under Appearance. The setting itself is unchanged, and manual fullscreen in the browser, games and video player works as before.",

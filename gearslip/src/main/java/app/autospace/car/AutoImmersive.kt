@@ -143,6 +143,17 @@ object AutoImmersiveState {
     private val phoneAppsGateFlow = MutableStateFlow(false)
     val phoneAppsGateOpen: StateFlow<Boolean> = phoneAppsGateFlow.asStateFlow()
 
+    private val summonedFlow = MutableStateFlow(false)
+
+    /**
+     * r242: chrome deliberately summoned over a running phone
+     * app (edge swipe or tab, BACK, knob) while immersive stays
+     * on underneath. The rail and the Exit fullscreen pill show
+     * while this is true and fade together after the fade delay
+     * untouched; touching the app itself never sets it.
+     */
+    val chromeSummoned: StateFlow<Boolean> = summonedFlow.asStateFlow()
+
     @Volatile
     var lastTouchMs: Long = System.currentTimeMillis()
         private set
@@ -151,11 +162,37 @@ object AutoImmersiveState {
     fun touch() {
         lastTouchMs = System.currentTimeMillis()
         immersiveFlow.value = false
+        summonedFlow.value = false
     }
 
-    fun enter() { immersiveFlow.value = true }
+    /**
+     * r242: a touch on the hosted phone app. Before immersive
+     * it restarts the idle count like any activity; once chrome
+     * is hidden it does nothing at all, so using the app can
+     * never resurrect the chrome over it.
+     */
+    fun contentTouch() {
+        if (!immersiveFlow.value) lastTouchMs = System.currentTimeMillis()
+    }
 
-    fun exit() { immersiveFlow.value = false }
+    /** Deliberate summon: chrome and exit pill back over the app, immersive kept. */
+    fun summonChrome() {
+        lastTouchMs = System.currentTimeMillis()
+        summonedFlow.value = true
+    }
+
+    /** The summoned chrome fades again; immersive underneath is untouched. */
+    fun fadeChrome() { summonedFlow.value = false }
+
+    fun enter() {
+        immersiveFlow.value = true
+        summonedFlow.value = false
+    }
+
+    fun exit() {
+        immersiveFlow.value = false
+        summonedFlow.value = false
+    }
 
     fun setBrowserGateOpen(open: Boolean) { browserGateFlow.value = open }
 

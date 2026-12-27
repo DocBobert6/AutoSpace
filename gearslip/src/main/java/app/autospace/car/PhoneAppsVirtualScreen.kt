@@ -5,6 +5,14 @@ import android.view.KeyEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items as lazyItems
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -89,6 +97,23 @@ fun PhoneAppsVirtualScreen() {
     var runningApp by remember { mutableStateOf<PhoneApp?>(null) }
     var statusLine by remember { mutableStateOf<String?>(null) }
     var gateOpen by remember { mutableStateOf(false) }
+    // r242: first-run card once, and shortcut/voice launches.
+    remember(context) { PhoneAppsUxStore.ensureLoaded(context); true }
+    val firstRunSeen by PhoneAppsUxStore.firstRunSeen.collectAsState()
+    val pendingLaunch by PhoneAppsLaunchRequest.pending.collectAsState()
+    LaunchedEffect(pendingLaunch, state) {
+        val pkg = pendingLaunch ?: return@LaunchedEffect
+        PhoneAppsLaunchRequest.consume()
+        val known = PhoneApps.cached()?.firstOrNull { it.packageName == pkg }
+        val label = known?.label ?: pkg
+        when (shortcutLaunchDecision(state)) {
+            ShortcutLaunch.LAUNCH -> {
+                statusLine = "Starting $label…"
+                runningApp = known ?: PhoneApp(pkg, label, null)
+            }
+            ShortcutLaunch.GUIDANCE -> statusLine = shortcutGuidance(label, state, provider)
+        }
+    }
 
     DisposableEffect(Unit) {
         val listener = Shizuku.OnRequestPermissionResultListener { _, _ -> refreshTick++ }
@@ -128,7 +153,11 @@ fun PhoneAppsVirtualScreen() {
         onDispose { navigator.backInterceptor = null }
     }
 
-    Box(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize()) {
+        if (enabled && !firstRunSeen && runningApp == null) {
+            PhoneAppsFirstRunCard(onDismiss = { PhoneAppsUxStore.markFirstRunSeen(context) })
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
         when {
             state != PhoneAppsVirtualState.READY -> PhoneAppsVirtualStateCard(
                 state = state,
@@ -161,6 +190,11 @@ fun PhoneAppsVirtualScreen() {
                     runningApp = null
                     navigator.forceBack()
                 },
+                onOpenMaps = {
+                    PhoneAppsVirtualClient.releaseDisplay()
+                    runningApp = null
+                    navigator.home()
+                },
             )
         }
         // The gate, last and on top, with the browser's rules:
@@ -178,6 +212,30 @@ fun PhoneAppsVirtualScreen() {
                 onGateOpenChanged = { gateOpen = it },
                 reportGate = AutoImmersiveState::setPhoneAppsGateOpen,
             )
+        }
+        }
+    }
+}
+
+/** r242: the honest first-run card; dismissed once, never shown again. */
+@Composable
+private fun PhoneAppsFirstRunCard(onDismiss: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            "Before your first phone app",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+            phoneAppsFirstRunText(),
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        GsButton(onClick = onDismiss, modifier = Modifier.height(56.dp)) {
+            Text("Got it", style = MaterialTheme.typography.titleMedium)
         }
     }
 }
@@ -259,17 +317,65 @@ private fun PhoneAppsVirtualPicker(statusLine: String?, onPick: (PhoneApp) -> Un
         value = PhoneApps.cached()
             ?: withContext(Dispatchers.IO) { PhoneApps.installed(context).also { PhoneApps.warm(context) } }
     }
+    // r242: recents, pins and per-app choices.
+    remember(context) { PhoneAppsUxStore.ensureLoaded(context); true }
+    val recents by PhoneAppsUxStore.phoneAppsRecents.collectAsState()
+    val pinnedIds by CarSettings.pinnedApps.collectAsState()
+    var optionsFor by remember { mutableStateOf<PhoneApp?>(null) }
+    var optionsStatus by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp)) {
         ScreenHeader("Phone apps")
         Spacer(Modifier.height(8.dp))
         Text(
-            "Pick a phone app to open on the car screen. " + phoneAppsVirtualCeilings(),
+            "Pick a phone app to open on the car screen. Long-press an app for " +
+                "a shortcut in Apps, its display density, and whether it starts " +
+                "fullscreen. " + phoneAppsVirtualCeilings(),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         statusLine?.let {
             Spacer(Modifier.height(8.dp))
             Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+        }
+        optionsStatus?.let {
+            Spacer(Modifier.height(8.dp))
+            Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+        }
+        optionsFor?.let { app ->
+            Spacer(Modifier.height(12.dp))
+            PhoneAppOptions(
+                app = app,
+                pinned = (PHONE_APP_PREFIX + app.packageName) in pinnedIds,
+                onPinToggle = {
+                    val id = PHONE_APP_PREFIX + app.packageName
+                    val wasPinned = id in CarSettings.pinnedApps.value
+                    CarSettings.togglePin(id)
+                    optionsStatus = when {
+                        wasPinned -> null
+                        id in CarSettings.pinnedApps.value -> null
+                        else -> "The nav bar is full (${CarSettings.MAX_PINNED} pinned). " +
+                            "Unpin something first, then pin ${app.label}."
+                    }
+                },
+                onClose = { optionsFor = null },
+            )
+        }
+        val recentApps = recents.mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg } }
+        if (recentApps.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "Recent phone apps",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+            Spacer(Modifier.height(8.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                lazyItems(recentApps) { app ->
+                    PhoneAppsVirtualTile(app, iconFrac, tileFrac, onLongClick = { optionsFor = app }) {
+                        onPick(app)
+                    }
+                }
+            }
         }
         Spacer(Modifier.height(12.dp))
         LazyVerticalGrid(
@@ -280,7 +386,9 @@ private fun PhoneAppsVirtualPicker(statusLine: String?, onPick: (PhoneApp) -> Un
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             items(apps) { app ->
-                PhoneAppsVirtualTile(app, iconFrac, tileFrac) { onPick(app) }
+                PhoneAppsVirtualTile(app, iconFrac, tileFrac, onLongClick = { optionsFor = app }) {
+                    onPick(app)
+                }
             }
         }
     }
@@ -291,10 +399,12 @@ private fun PhoneAppsVirtualTile(
     app: PhoneApp,
     iconFrac: Float,
     tileFrac: Float,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     GsIconBox(
         onClick = onClick,
+        onLongClick = onLongClick,
         modifier = Modifier.height((72f * tileFrac).coerceAtLeast(56f).dp),
         colors = GsColors(MaterialTheme.colorScheme.surfaceContainerLow, MaterialTheme.colorScheme.onSurface),
         shape = gsButtonShape(androidx.compose.foundation.shape.RoundedCornerShape(50)),
@@ -320,11 +430,69 @@ private fun PhoneAppsVirtualTile(
     }
 }
 
+/** r242: one app's shortcut, density and start-fullscreen choices. */
+@Composable
+private fun PhoneAppOptions(
+    app: PhoneApp,
+    pinned: Boolean,
+    onPinToggle: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val context = LocalContext.current
+    val allPrefs by PhoneAppsUxStore.prefs.collectAsState()
+    val prefs = allPrefs[app.packageName] ?: PhoneAppPrefs()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            "${app.label} options",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            GsButton(onClick = onPinToggle, tone = GsTone.Tonal, modifier = Modifier.height(56.dp)) {
+                Text(if (pinned) "Remove shortcut" else "Pin shortcut in Apps")
+            }
+            GsButton(
+                onClick = {
+                    PhoneAppsUxStore.setPrefs(
+                        context, app.packageName,
+                        prefs.copy(density = prefs.density.next()),
+                    )
+                },
+                tone = GsTone.Tonal,
+                modifier = Modifier.height(56.dp),
+            ) { Text("Density: ${prefs.density.label}") }
+            GsButton(onClick = onClose, tone = GsTone.Neutral, modifier = Modifier.height(56.dp)) {
+                Text("Done")
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Start fullscreen",
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.weight(1f),
+            )
+            GsSwitch(prefs.startImmersive) { on ->
+                PhoneAppsUxStore.setPrefs(
+                    context, app.packageName, prefs.copy(startImmersive = on),
+                )
+            }
+        }
+    }
+}
+
 /**
- * The running app: its surface, and the rail. The display is
- * created over the surface at the surface's own size — the car
- * frame minus the rail — and resized with it, so touches map
- * one-to-one and immersive only widens the same surface.
+ * The running app: its surface full-bleed, chrome over it only
+ * when summoned. r242 (Robert's Twitch photo): touching the app
+ * never brings chrome back. The rail, the car rail and the Exit
+ * fullscreen pill appear together only on a deliberate summon —
+ * left-edge swipe, the faint edge sliver, BACK, or the knob —
+ * and fade together after four seconds untouched. The display
+ * keeps its system decorations (status bar and dock bands
+ * inside the surface); summoned chrome overlays briefly and
+ * fades, it never removes them. This stage exists only inside
+ * the Phone apps surface, which is on the auto-immersive
+ * eligibility list; none of this can run on Home or its map.
+ * No keep-screen-on: the phone screen itself may turn off.
  */
 @Composable
 private fun PhoneAppsVirtualStage(
@@ -332,109 +500,57 @@ private fun PhoneAppsVirtualStage(
     onStatus: (String?) -> Unit,
     onApps: () -> Unit,
     onClose: () -> Unit,
+    onOpenMaps: () -> Unit,
 ) {
     val context = LocalContext.current
     val frame by CarEnvironment.frame.collectAsState()
     val scope = rememberCoroutineScope()
     var started by remember(app.packageName) { mutableStateOf(false) }
-    // r238: an inject failure (touch or key refused) shows in
-    // the rail, stage-named, instead of failing silently.
     var injectStatus by remember(app.packageName) { mutableStateOf<String?>(null) }
+    remember(context) { PhoneAppsUxStore.ensureLoaded(context); true }
+    val prefs = remember(app.packageName) { PhoneAppsUxStore.prefsFor(app.packageName) }
+    val densityDpi = phoneAppDensityDpi(frame.densityDpi, prefs)
     DisposableEffect(app.packageName) {
         PhoneAppsVirtualClient.onInjectError = { injectStatus = it }
-        onDispose { PhoneAppsVirtualClient.onInjectError = null }
+        PhoneAppsRunningState.setRunning(true)
+        onDispose {
+            PhoneAppsVirtualClient.onInjectError = null
+            PhoneAppsRunningState.setRunning(false)
+            AutoImmersiveState.fadeChrome()
+        }
     }
-    // r241 scope: this stage exists only inside the Phone apps
-    // surface, which is on the auto-immersive eligibility list;
-    // this rail auto-hide can never run on Home or its map.
-    // r240 (Robert): the rail must not sit on the left for good.
-    // It hides after about four seconds idle in this mode, and
-    // at once when auto-immersive takes the screen (video
-    // fullscreen); a small slider tab on the left edge brings it
-    // back. Touching the app does not pin it; using the rail
-    // resets the timer. Default flagged: four seconds.
-    var railVisible by remember(app.packageName) { mutableStateOf(true) }
+    var railVisible by remember(app.packageName) { mutableStateOf(!prefs.startImmersive) }
     var railTick by remember(app.packageName) { mutableStateOf(0) }
     val immersive by AutoImmersiveState.immersive.collectAsState()
-    LaunchedEffect(immersive) { if (immersive) railVisible = false }
+    val summoned by AutoImmersiveState.chromeSummoned.collectAsState()
     val immersiveDelay by CarSettings.autoImmersiveDelay.collectAsState()
-    LaunchedEffect(railVisible, railTick) {
+    LaunchedEffect(app.packageName) {
+        if (prefs.startImmersive) AutoImmersiveState.enter()
+    }
+    LaunchedEffect(immersive, summoned) {
+        if (immersive && !summoned) railVisible = false
+        if (summoned) railVisible = true
+    }
+    LaunchedEffect(railVisible, railTick, summoned) {
         if (railVisible) {
-            delay(4_000)
+            delay(PHONE_APPS_CHROME_FADE_SEC * 1_000L)
             railVisible = false
-            // AutoSpace's own chrome hides on the same idle
-            // beat, unless the driver turned auto-immersive off.
-            if (immersiveDelay != AutoImmersiveDelay.OFF) {
+            AutoImmersiveState.fadeChrome()
+            if (immersiveDelay != AutoImmersiveDelay.OFF || prefs.startImmersive) {
                 AutoImmersiveState.enter()
             }
         }
     }
-    // No keep-screen-on here (r240, Robert): the virtual
-    // display is ALWAYS_UNLOCKED and powered through the car
-    // surface, so the phone screen itself may turn off while
-    // the phone app keeps running on the car display. Nothing
-    // in this mode holds a wake lock for the phone display.
+    fun summon() {
+        if (!chromeSummonApplies(ChromeSummonSource.EDGE_TAB)) return
+        AutoImmersiveState.summonChrome()
+        railVisible = true
+        railTick++
+    }
 
-    Row(Modifier.fillMaxSize()) {
-      if (!railVisible) {
-        // The slider tab: the only chrome left, on the edge.
-        Box(Modifier.width(28.dp).fillMaxSize(), contentAlignment = Alignment.CenterStart) {
-            GsButton(
-                onClick = {
-                    // The edge tab restores both rails.
-                    AutoImmersiveState.exit()
-                    AutoImmersiveState.touch()
-                    railVisible = true
-                    railTick++
-                },
-                tone = GsTone.Tonal,
-                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 10.dp),
-                modifier = Modifier.width(28.dp).height(96.dp),
-            ) { Text("›", maxLines = 1, softWrap = false) }
-        }
-      } else {
-        // r240: rail sized for its labels. At 96dp with the
-        // button's own horizontal padding the labels wrapped
-        // ("Ba/ck") on device (beta.30); 140dp, tighter content
-        // padding, icon plus single-line label, 64dp targets.
-        Column(
-            Modifier.width(140.dp).fillMaxSize().padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            // The running app's name heads the rail instead of
-            // sitting stranded under the buttons.
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                app.icon?.let {
-                    Image(it, contentDescription = null, modifier = Modifier.size(32.dp))
-                }
-                Text(
-                    app.label,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            PhoneAppsRailButton("Back", Icons.AutoMirrored.Filled.ArrowBack, GsTone.Tonal) {
-                railTick++
-                PhoneAppsVirtualClient.key(KeyEvent.KEYCODE_BACK)
-            }
-            PhoneAppsRailButton("Apps", Icons.Filled.Apps, GsTone.Tonal, onApps)
-            PhoneAppsRailButton("Close", Icons.Filled.Close, GsTone.Neutral, onClose)
-            injectStatus?.let {
-                Text(
-                    it,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-        }
-      }
+    Box(Modifier.fillMaxSize()) {
         AndroidView(
-            modifier = Modifier.weight(1f).fillMaxSize(),
+            modifier = Modifier.fillMaxSize(),
             factory = { viewContext ->
                 SurfaceView(viewContext).apply {
                     holder.addCallback(object : SurfaceHolder.Callback {
@@ -461,7 +577,7 @@ private fun PhoneAppsVirtualStage(
                                 }
                                 val error = withContext(Dispatchers.IO) {
                                     PhoneAppsVirtualClient.createDisplay(
-                                        width, height, frame.densityDpi, holder.surface,
+                                        width, height, densityDpi, holder.surface,
                                     ) ?: run {
                                         val launch = context.packageManager
                                             .getLaunchIntentForPackage(app.packageName)
@@ -478,6 +594,7 @@ private fun PhoneAppsVirtualStage(
                                     PhoneAppsVirtualClient.releaseDisplay()
                                     onApps()
                                 } else {
+                                    PhoneAppsUxStore.recordLaunch(context, app.packageName)
                                     onStatus(null)
                                 }
                             }
@@ -489,7 +606,7 @@ private fun PhoneAppsVirtualStage(
                             width: Int,
                             height: Int,
                         ) {
-                            PhoneAppsVirtualClient.resize(width, height, frame.densityDpi)
+                            PhoneAppsVirtualClient.resize(width, height, densityDpi)
                         }
 
                         override fun surfaceDestroyed(holder: SurfaceHolder) {
@@ -497,7 +614,9 @@ private fun PhoneAppsVirtualStage(
                         }
                     })
                     setOnTouchListener { view, event ->
-                        AutoImmersiveState.touch()
+                        // r242: app touches go to the app only; they
+                        // never resurrect hidden chrome.
+                        AutoImmersiveState.contentTouch()
                         val (x, y) = mapVirtualTouch(
                             event.x, event.y,
                             view.width, view.height,
@@ -512,11 +631,74 @@ private fun PhoneAppsVirtualStage(
                 }
             },
         )
+        // r242: the maneuver card over the phone app, navigating
+        // only — the same card as over fullscreen video. It
+        // draws nothing when no route is running.
+        NavVideoCard(onOpenMaps = onOpenMaps)
+        if (!railVisible) {
+            // The faint sliver: a narrow, translucent mark on the
+            // left edge with a wider touch strip. Tap it, or
+            // swipe right from it, to summon chrome.
+            Box(
+                Modifier.width(28.dp).fillMaxHeight()
+                    .clickable { summon() }
+                    .pointerInput(app.packageName) {
+                        var dragged = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { dragged = 0f },
+                            onDragEnd = { if (dragged > 48f) summon() },
+                            onDragCancel = { dragged = 0f },
+                        ) { change, amount ->
+                            dragged += amount
+                            change.consume()
+                        }
+                    },
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Box(
+                    Modifier.width(PHONE_APPS_SLIVER_WIDTH_DP.dp).height(96.dp)
+                        .alpha(PHONE_APPS_SLIVER_ALPHA)
+                        .background(MaterialTheme.colorScheme.onSurface),
+                )
+            }
+        } else {
+            Column(
+                Modifier.width(140.dp).fillMaxHeight().padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    app.icon?.let {
+                        Image(it, contentDescription = null, modifier = Modifier.size(32.dp))
+                    }
+                    Text(
+                        app.label,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                PhoneAppsRailButton("Back", Icons.AutoMirrored.Filled.ArrowBack, GsTone.Tonal) {
+                    railTick++
+                    PhoneAppsVirtualClient.key(KeyEvent.KEYCODE_BACK)
+                }
+                PhoneAppsRailButton("Apps", Icons.Filled.Apps, GsTone.Tonal, onApps)
+                PhoneAppsRailButton("Close", Icons.Filled.Close, GsTone.Neutral, onClose)
+                injectStatus?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        }
     }
 }
 
-/** One rail button: icon plus a label that can never wrap. */
-@Composable
 private fun PhoneAppsRailButton(
     label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,

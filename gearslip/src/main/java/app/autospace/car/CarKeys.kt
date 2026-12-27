@@ -108,6 +108,13 @@ object CarKeys {
             return true
         }
         if (!down) return keyCode in WANTED
+        // r242: while a phone app runs on the car display, the
+        // steering-wheel media keys go to that app, not the car
+        // media app behind it.
+        mediaKeyForPhoneApp(keyCode, PhoneAppsRunningState.running.value)?.let { key ->
+            PhoneAppsVirtualClient.key(key)
+            return true
+        }
         val media = CarServices.media
         when (keyCode) {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> CarServices.userTogglePlay()
